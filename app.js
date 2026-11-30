@@ -1307,7 +1307,7 @@ function renderPlanCore() {
     const k = `${week}-${d.key}`; const isDone = !!D[k];
     return `<article class="day" style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
       <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}${d.hora && dowOf(d) === d.fisDay ? ` · ${esc(d.hora)} h` : who.runHours?.[dowOf(d)] ? ` · ${esc(who.runHours[dowOf(d)])} h` : ""}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
-      <div class="dose">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}</div></div>
+      <button type="button" class="dose dose-btn" data-timer-rest="${esc(d.restOv || P.rest[d.key][p])}" aria-label="Abrir el reloj con este descanso">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}<span class="dose-clock">⏱ Reloj</span></button></div>
       ${d.matchWarn ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--danger)"><b>Partido intenso ${d.matchWarn}.</b> Haz esta sesión suave: quita 1 serie a cada ejercicio y no llegues al fallo.</div>` : d.moved ? `<div class="banner" style="margin:10px 16px 0">Sesión cambiada de día para que llegues fresco a tu partido intenso.</div>` : ""}
       ${planProg === 1 ? isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key), true) : ""}
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
@@ -2234,4 +2234,143 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
   sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT" && me) { me = null; setWatermark(); renderAuth("login", "Tu sesión ha terminado. Vuelve a entrar."); } });
   const { data } = await sb.auth.getSession();
   if (data.session) await start(); else renderAuth("login");
+})();
+
+// =====================================================================
+//  RELOJ: cuenta atrás para descansos, cronómetro e intervalos (trabajo / descanso por rondas)
+// =====================================================================
+(() => {
+  const st = document.createElement("style");
+  st.textContent = `
+.tm-fab{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));z-index:60;width:58px;height:58px;border-radius:50%;border:0;background:var(--ball);color:var(--ball-ink);font-size:26px;box-shadow:0 6px 18px rgba(0,0,0,.28);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.tm-fab.run{width:auto;padding:0 16px;border-radius:999px;font:800 18px var(--body);font-variant-numeric:tabular-nums;gap:6px}
+.tm-fab[hidden]{display:none}
+.tm-back{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.45)}
+.tm-sheet{position:fixed;left:0;right:0;bottom:0;z-index:71;background:var(--surface,#fff);color:var(--fg);border-radius:20px 20px 0 0;padding:14px max(16px,env(safe-area-inset-left)) calc(18px + env(safe-area-inset-bottom));max-height:92vh;overflow:auto;box-shadow:0 -8px 30px rgba(0,0,0,.25)}
+.tm-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tm-head h3{margin:0}
+.tm-x{border:0;background:transparent;color:var(--fg);font-size:26px;line-height:1;padding:6px 10px;cursor:pointer}
+.tm-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0 6px}
+.tm-tabs button{border:1px solid var(--line);background:transparent;color:var(--fg);border-radius:12px;padding:10px 4px;font:700 14px var(--body);cursor:pointer}
+.tm-tabs button[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.tm-phase{text-align:center;font:800 14px var(--body);letter-spacing:.14em;text-transform:uppercase;margin-top:10px;min-height:1.4em}
+.tm-phase.work{color:var(--ball)}.tm-phase.rest{color:#0F7A5A}
+.tm-big{text-align:center;font:900 76px/1 var(--display,system-ui);font-variant-numeric:tabular-nums;letter-spacing:-1px;margin:6px 0 10px}
+.tm-bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin-bottom:12px}.tm-bar span{display:block;height:100%;background:var(--ball);width:0}
+.tm-chips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.tm-chips button{border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:12px;padding:11px 4px;font:700 15px var(--body);cursor:pointer}
+.tm-row{display:flex;gap:8px;margin-top:8px}.tm-row .btn{flex:1}
+.tm-adj{display:flex;gap:8px;justify-content:center;margin-bottom:10px}.tm-adj button{border:1px solid var(--line);background:transparent;color:var(--fg);border-radius:999px;padding:8px 16px;font:700 15px var(--body);cursor:pointer}
+.tm-int{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.tm-int label{display:flex;flex-direction:column;gap:4px;font:700 12px var(--body);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.tm-int input{font:700 18px var(--body);padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);width:100%;box-sizing:border-box;text-align:center}
+.tm-note{font-size:13px;color:var(--muted);text-align:center;margin:10px 0 0}
+.dose-btn{border:0;font:inherit;color:inherit;text-align:right;cursor:pointer}
+.dose-clock{display:block;margin-top:4px;font:800 12px var(--body);color:var(--ball-deep)}
+.tm-sheet button:focus-visible,.tm-fab:focus-visible,.dose-btn:focus-visible{outline:3px solid var(--fg);outline-offset:2px}`;
+  document.head.appendChild(st);
+
+  const T = { mode: "cd", run: false, end: 0, left: 60000, total: 60000, chStart: 0, chAcc: 0,
+    work: 40, rest: 20, rounds: 8, round: 1, phase: "work", open: false, lastBeep: -1 };
+  let ac = null, wake = null, tick = null;
+  const fmt = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)), m = Math.floor(t / 60), s = t % 60; return `${m}:${String(s).padStart(2, "0")}`; };
+  const fmtUp = (ms) => { const t = Math.floor(ms / 1000), m = Math.floor(t / 60), s = t % 60, d = Math.floor((ms % 1000) / 100); return `${m}:${String(s).padStart(2, "0")}.${d}`; };
+  const audio = () => { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === "suspended") ac.resume(); } catch (_) {} };
+  const beep = (f = 880, dur = 0.15, vol = 0.35) => { if (!ac) return; try { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; o.type = "sine"; g.gain.value = vol; o.connect(g); g.connect(ac.destination); o.start(); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur); o.stop(ac.currentTime + dur + 0.02); } catch (_) {} if (navigator.vibrate) navigator.vibrate(dur > 0.3 ? 400 : 80); };
+  const keepAwake = async (on) => { try { if (on && "wakeLock" in navigator && !wake) { wake = await navigator.wakeLock.request("screen"); wake.addEventListener?.("release", () => (wake = null)); } if (!on && wake) { await wake.release(); wake = null; } } catch (_) {} };
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && T.run) keepAwake(true); });
+
+  const fab = document.createElement("button"); fab.className = "tm-fab"; fab.type = "button"; fab.setAttribute("aria-label", "Abrir el reloj"); fab.textContent = "⏱"; fab.hidden = true;
+  document.body.appendChild(fab);
+  const root = document.createElement("div"); document.body.appendChild(root);
+
+  // El botón del reloj solo aparece en las pestañas con entrenamientos
+  setInterval(() => { const show = !!document.querySelector("article.day") || T.run; fab.hidden = !show || T.open; }, 500);
+
+  function startTick() { clearInterval(tick); tick = setInterval(step, 100); }
+  function stop() { T.run = false; clearInterval(tick); keepAwake(false); }
+  function step() {
+    const now = Date.now();
+    if (T.mode === "cd" || T.mode === "int") {
+      T.left = T.end - now;
+      const sec = Math.ceil(T.left / 1000);
+      if (sec <= 3 && sec >= 1 && sec !== T.lastBeep) { T.lastBeep = sec; beep(660, 0.12); }
+      if (T.left <= 0) {
+        if (T.mode === "cd") { beep(990, 0.6, 0.45); stop(); T.left = 0; }
+        else {
+          if (T.phase === "work" && T.rest > 0) { T.phase = "rest"; T.total = T.rest * 1000; }
+          else if (T.round < T.rounds) { T.round++; T.phase = "work"; T.total = T.work * 1000; }
+          else { beep(990, 0.8, 0.45); stop(); T.left = 0; T.phase = "fin"; render(); return; }
+          beep(T.phase === "work" ? 1040 : 520, 0.45, 0.45); T.end = now + T.total; T.left = T.total; T.lastBeep = -1;
+        }
+      }
+    }
+    paint();
+  }
+  function paint() {
+    const big = root.querySelector(".tm-big"), bar = root.querySelector(".tm-bar span");
+    let txt;
+    if (T.mode === "ch") txt = fmtUp(T.chAcc + (T.run ? Date.now() - T.chStart : 0));
+    else txt = fmt(T.left);
+    if (big) big.textContent = txt;
+    if (bar) bar.style.width = T.mode === "ch" ? "0" : `${Math.min(100, 100 - (T.left / T.total) * 100)}%`;
+    const ph = root.querySelector(".tm-phase");
+    if (ph && T.mode === "int") { ph.className = "tm-phase " + (T.phase === "rest" ? "rest" : "work"); ph.textContent = T.phase === "fin" ? "¡Terminado!" : `Ronda ${T.round} de ${T.rounds} · ${T.phase === "rest" ? "Descanso" : "Trabajo"}`; }
+    if (T.run && !T.open) { fab.classList.add("run"); fab.textContent = `⏱ ${T.mode === "ch" ? fmtUp(T.chAcc + Date.now() - T.chStart).split(".")[0] : fmt(T.left)}`; }
+    else { fab.classList.remove("run"); fab.textContent = "⏱"; }
+    const go = root.querySelector("[data-tm=go]"); if (go) go.textContent = T.run ? "Pausa" : (T.mode === "ch" ? (T.chAcc ? "Seguir" : "Empezar") : (T.left < T.total && T.left > 0 ? "Seguir" : "Empezar"));
+  }
+  function setCd(sec) { stop(); T.mode = "cd"; T.total = T.left = sec * 1000; T.lastBeep = -1; render(); }
+  function render() {
+    if (!T.open) { root.innerHTML = ""; paint(); return; }
+    const tab = (m, t) => `<button type="button" data-tm-mode="${m}" aria-pressed="${T.mode === m}">${t}</button>`;
+    let body = "";
+    if (T.mode === "cd") body = `<div class="tm-chips">${[[30, "30 s"], [45, "45 s"], [60, "1 min"], [90, "1:30"], [120, "2 min"], [180, "3 min"]].map(([v, t]) => `<button type="button" data-tm-set="${v}">${t}</button>`).join("")}</div>
+      <div class="tm-adj"><button type="button" data-tm-add="-15">− 15 s</button><button type="button" data-tm-add="15">+ 15 s</button></div>`;
+    if (T.mode === "int") body = `<div class="tm-int"><label>Trabajo (s)<input type="number" inputmode="numeric" min="5" max="600" data-tm-in="work" value="${T.work}"></label><label>Descanso (s)<input type="number" inputmode="numeric" min="0" max="600" data-tm-in="rest" value="${T.rest}"></label><label>Rondas<input type="number" inputmode="numeric" min="1" max="50" data-tm-in="rounds" value="${T.rounds}"></label></div>
+      <div class="tm-chips">${[[40, 20, 8, "40/20 ×8"], [20, 10, 8, "Tabata"], [60, 0, 10, "EMOM 10"]].map(([w, r, n, t]) => `<button type="button" data-tm-pre="${w},${r},${n}">${t}</button>`).join("")}</div>`;
+    root.innerHTML = `<div class="tm-back" data-tm="close"></div><div class="tm-sheet" role="dialog" aria-modal="true" aria-label="Reloj">
+      <div class="tm-head"><h3>Reloj</h3><button type="button" class="tm-x" data-tm="close" aria-label="Cerrar">×</button></div>
+      <div class="tm-tabs">${tab("cd", "Descanso")}${tab("ch", "Cronómetro")}${tab("int", "Intervalos")}</div>
+      <div class="tm-phase"></div><div class="tm-big" aria-live="off">0:00</div>${T.mode === "ch" ? "" : `<div class="tm-bar"><span></span></div>`}
+      ${body}
+      <div class="tm-row"><button type="button" class="btn" data-tm="go">Empezar</button><button type="button" class="btn ghost" data-tm="reset">Reiniciar</button></div>
+      <p class="tm-note">Suena un pitido en los 3 últimos segundos y al terminar. Puedes cerrar esta ventana: el reloj sigue contando abajo a la derecha.</p></div>`;
+    paint();
+  }
+  function go() {
+    audio();
+    if (T.run) { if (T.mode === "ch") { T.chAcc += Date.now() - T.chStart; } else T.left = T.end - Date.now(); stop(); paint(); return; }
+    if (T.mode === "ch") { T.chStart = Date.now(); }
+    else {
+      if (T.mode === "int" && (T.phase === "fin" || T.left <= 0 || T.left >= T.total)) { T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; }
+      if (T.mode === "cd" && T.left <= 0) T.left = T.total;
+      T.end = Date.now() + T.left; T.lastBeep = -1;
+    }
+    T.run = true; keepAwake(true); startTick(); paint();
+  }
+  function reset() { stop(); if (T.mode === "ch") T.chAcc = 0; else if (T.mode === "int") { T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; } else T.left = T.total; render(); }
+  const openTm = () => { T.open = true; render(); root.querySelector("[data-tm=go]")?.focus(); };
+  fab.onclick = openTm;
+  // Pulsar el recuadro "Descanso" de una sesión abre el reloj con ese descanso
+  const parseRest = (txt) => { const m = String(txt || "").match(/(\d+(?:[.,]\d+)?)\s*(?:[–-]\s*\d+(?:[.,]\d+)?\s*)?(s|seg|min|')/i); if (!m) return 60; const v = parseFloat(m[1].replace(",", ".")); return Math.round(/min|'/i.test(m[2]) ? v * 60 : v); };
+  document.addEventListener("click", (e) => {
+    const rb = e.target.closest("[data-timer-rest]");
+    if (rb) { if (!T.run) { T.mode = "cd"; T.total = T.left = parseRest(rb.dataset.timerRest) * 1000; T.lastBeep = -1; } openTm(); return; }
+    if (!root.contains(e.target)) return;
+    const t = e.target.closest("button,[data-tm]"); if (!t) return;
+    if (t.dataset.tm === "close") { T.open = false; render(); fab.focus(); return; }
+    if (t.dataset.tmMode) { if (T.mode !== t.dataset.tmMode) { stop(); T.mode = t.dataset.tmMode; if (T.mode === "int") { T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; } if (T.mode === "cd") { T.total = T.left = T.total || 60000; } } render(); return; }
+    if (t.dataset.tmSet) return setCd(+t.dataset.tmSet);
+    if (t.dataset.tmAdd) { const d = +t.dataset.tmAdd * 1000; if (T.run) { T.end = Math.max(Date.now() + 1000, T.end + d); T.total = Math.max(1000, T.total + d); } else { T.left = Math.max(5000, T.left + d); T.total = T.left; } paint(); return; }
+    if (t.dataset.tmPre) { stop(); [T.work, T.rest, T.rounds] = t.dataset.tmPre.split(",").map(Number); T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; render(); return; }
+    if (t.dataset.tm === "go") return go();
+    if (t.dataset.tm === "reset") return reset();
+  });
+  document.addEventListener("change", (e) => {
+    const k = e.target.dataset?.tmIn; if (!k) return;
+    const lim = { work: [5, 600], rest: [0, 600], rounds: [1, 50] }[k], v = Math.min(lim[1], Math.max(lim[0], Math.round(+e.target.value || 0)));
+    T[k] = v; e.target.value = v; stop(); T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; paint();
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && T.open) { T.open = false; render(); } });
 })();
