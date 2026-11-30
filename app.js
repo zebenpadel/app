@@ -103,7 +103,7 @@ function rotating(prog, a) {
 }
 // w: semana del plan (1–8). w = "all": todas las sesiones distintas que puede hacer (para el entrenador)
 // Musculación + carrera dentro del mismo plan: de los días de entreno que marca el atleta,
-// el 3.º seguido después de 2 días de físico es carrera, y el sábado también.
+// después de 2 días de entreno de físico, el siguiente es carrera, y el sábado también.
 // Sesiones de carrera (programa 5 o 10 km) metidas en el plan de musculación, en sus días de carrera
 function runDayList(who) {
   const ad = addonOf(who); if (!ad) return [];
@@ -123,26 +123,32 @@ function runSessions(who, w, level, phase) {
   }).filter(Boolean);
 }
 function runRule(days) {
-  const set = new Set(days), run = [];
+  const run = []; let fis = 0;
   for (const v of days) {
-    if (v === 5) { run.push(v); continue; }
-    if (set.has(v - 1) && set.has(v - 2) && !run.includes(v - 1) && !run.includes(v - 2)) run.push(v);
+    if (v === 5 || fis >= 2) { run.push(v); fis = 0; } else fis++;
   }
   return run;
 }
 const daysOf = (o) => Object.keys(o || {}).map(Number).filter((i) => i >= 0 && i <= 6).sort((x, y) => x - y);
+// Días de entreno: los que marcó; si no marcó, los de "cuántos días entrenas" (lunes a sábado, el domingo descansa)
+function trainDays(a) {
+  const m = daysOf(a?.week_plan?.fis); if (m.length) return m;
+  const ad = addonOf(a), n = Math.min(6, +a?.want_days || ((+a?.custom?.freq || 3) + (ad ? ad.n : 0)));
+  return FREQ_DAYS[n] ? FREQ_DAYS[n].slice() : [];
+}
 function runSplit(a) {
   if (!addonOf(a)) return [];
   const ex = daysOf(a?.week_plan?.run); if (ex.length) return ex;
-  return runRule(daysOf(a?.week_plan?.fis));
+  return runRule(trainDays(a));
 }
 function sessionsFor(prog, a, w) {
   const runs = w === "all" ? [] : runSplit(a);
-  if (runs.length && daysOf(a.week_plan.fis).some((v) => !runs.includes(v))) a = { ...a, custom: { ...(a.custom || {}), freq: daysOf(a.week_plan.fis).filter((v) => !runs.includes(v)).length } };
+  const TD = runs.length ? trainDays(a).filter((v) => !runs.includes(v)) : null;
+  if (TD && TD.length) a = { ...a, custom: { ...(a.custom || {}), freq: TD.length } };
   let out = sessionsBase(prog, a, w);
   if (w === "all") return out;
-  const fis = daysOf(a?.week_plan?.fis).filter((v) => !runs.includes(v));
-  if (fis.length && fis.length >= out.length) out = out.map((d, i) => ({ ...d, when: DOW[fis[i]], fisDay: fis[i], hora: String(a.week_plan.fis[fis[i]] || "") }));
+  const fis = TD || daysOf(a?.week_plan?.fis);
+  if (fis.length && fis.length >= out.length) out = out.map((d, i) => ({ ...d, when: DOW[fis[i]], fisDay: fis[i], hora: String(a.week_plan?.fis?.[fis[i]] || "") }));
   if ((+(a?.program_id || planProg) || 1) === 1 && a?.week_plan?.pad) out = matchAware(out, a.week_plan.pad, +w || 1);
   return out;
 }
@@ -1222,7 +1228,7 @@ function runDays(n, who0, mainP, mainProg) {
   if (mine.length >= n) return Object.fromEntries(keysOrder.map((k, i) => [k, mine[i]]));
   if (mainP && mainProg === (+who.program_id || 1)) sessionsFor(mainP, who).forEach((d) => { const v = dowOf(d, who === me ? undefined : (who.schedule || null)); if (v >= 0) busy.add(v); });
   else [0, 2, 4].forEach((v) => busy.add(v));   // sin datos: lunes, miércoles y viernes de musculación
-  const ALL = [0, 1, 2, 3, 4, 5, 6], free = ALL.filter((v) => !busy.has(v));   // si no hay bastantes días libres, completa con los demás
+  const ALL = [0, 1, 2, 3, 4, 5, 6], free0 = ALL.filter((v) => !busy.has(v)), free = free0.filter((v) => v !== 6).length ? free0.filter((v) => v !== 6) : free0;   // el domingo, descanso   // si no hay bastantes días libres, completa con los demás
   const dist = (a, b) => Math.min(Math.abs(a - b), 7 - Math.abs(a - b)), picked = [];
   const far = (opts0) => { const left = opts0.filter((v) => !picked.includes(v)), opts = left.length ? left : ALL.filter((v) => !picked.includes(v)); return opts.sort((a, b) => Math.min(...picked.map((p) => dist(b, p))) - Math.min(...picked.map((p) => dist(a, p))) || a - b)[0]; };
   // Patrón del entrenador: 2 días de físico y el siguiente, carrera (y así toda la semana)
