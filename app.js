@@ -1203,7 +1203,7 @@ function renderPlan() {
   // Solo sesiones de carrera (la fuerza ya la hace en musculación): 1 = tirada larga; 2 = series + tirada; 3 = series + rodaje + tirada
   const keys = { 1: ["agil"], 2: ["explo", "agil"], 3: ["explo", "run_easy", "agil"] }[ad.n];
   const runSched = runDays(ad.n, who0, save.P, save.planProg);   // en sus días de descanso de musculación
-  const run = { ...who0, program_id: ad.prog, schedule: runSched, custom: { freq: ad.n === 3 ? 3 : ad.n } };
+  const run = { ...who0, week_plan: null, program_id: ad.prog, schedule: runSched, custom: { freq: ad.n === 3 ? 3 : ad.n } };
   const AP2 = { ...AP, freq: { ...AP.freq, 3: keys } };
   try {
     P = AP2; planProg = ad.prog; done = {}; viewDone = {}; viewKey = (who0 === me ? "me" : who0.id + "|" + ad.prog); addonRender = true;
@@ -1277,7 +1277,7 @@ function renderPlanCore() {
     ${other ? `<div class="banner" style="margin-top:18px;border-left:4px solid var(--ball)"><b>Estás viendo el plan de ${esc(who.name)}</b>, tal como lo ve en su móvil: su programa, sus días y sus adaptaciones.<div class="row" style="margin-top:10px;gap:8px"><button class="btn sm" data-plan-general="1">Ver planes generales</button><button class="btn ghost sm" data-ficha="${esc(who.id)}">Ficha de ${esc(who.name.split(" ")[0])}</button></div></div>` : ""}
     <h2>${other ? "Su programa" : "Tu programa"}</h2>
     <div class="phase"><b>${esc(P.name || progName(planProg))}</b><div class="muted" style="font-size:14px">${me.is_admin && !other ? "Planes generales: elige el programa que quieras ver." : `2 meses (8 semanas) · ${SD.length} ${SD.length === 1 ? "sesión" : "sesiones"} por semana.`}</div>${progPick}</div>
-    ${me.is_admin && !other ? "" : myWeekPanel(who, other, curW)}
+    ${(me.is_admin && !other) || addonRender ? "" : myWeekPanel(who, other, curW)}
     <h2>Semana del plan</h2>
     <p class="muted" style="font-size:13px;margin:-4px 0 0">A = primer mes · B = segundo mes</p>
     <div class="weeks">${Array.from({ length: 8 }, (_, i) => { const w = i + 1; return `<button class="wk" aria-pressed="${w === week}" data-w="${w}" aria-label="Semana ${wkLabel(w)}">${wkLabel(w)}<small>${((sw) => `${sw.filter((d) => D[w + "-" + d.key]).length}/${sw.length}`)(sessionsFor(P, who, w))}</small></button>`; }).join("")}</div>
@@ -1717,26 +1717,26 @@ function myWeekPanel(who, other, curW) {
   const f = (d) => `${d.getDate()} ${["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][d.getMonth()]}`;
   const wp = effWP(who, true), has = Object.keys(wp.fis).length || Object.keys(wp.pad).length;
   const head = `<h3>${other ? "Su semana" : "Tu semana"} · del ${f(mon)} al ${f(sun)}</h3>`;
-  const sub = `<p class="muted" style="font-size:13px;margin:4px 0 0">${wp.thisWeek ? (other ? "Cambiada por el atleta para esta semana." : "Cambiada para esta semana.") : has ? (other ? "Su semana habitual (no la ha cambiado esta semana)." : "Tu semana habitual. Si esta semana es distinta, cámbiala.") : (other ? "Todavía no ha puesto sus días." : "Pon tus días de esta semana para colocar bien tu plan.")} Se aplica a la semana ${wkLabel(curW)} del plan.</p>`;
-  if (other) return `<div class="panel" style="margin-top:14px">${head}${sub}<div style="margin-top:8px;font-size:15px">${weekSummary(wp)}</div></div>`;
+  const sub = `<p class="muted" style="font-size:13px;margin:4px 0 0">${wp.thisWeek ? (other ? "Cambiada para esta semana." : "Cambiada para esta semana.") : has ? (other ? "Su semana habitual (no la ha cambiado esta semana)." : "Tu semana habitual. Si esta semana es distinta, cámbiala.") : (other ? "Todavía no ha puesto sus días." : "Pon tus días de esta semana para colocar bien tu plan.")} Se aplica a la semana ${wkLabel(curW)} del plan.</p>`;
   const monday = todayDow() === 0 && !wp.thisWeek;
-  if (!wkEdit) return `<div class="panel" style="margin-top:14px${monday ? ";border:2px solid var(--ball-deep)" : ""}">${monday ? `<div class="label" style="color:var(--ball-deep)">Es lunes · revisa tu semana</div>` : ""}${head}${sub}
+  if (!wkEdit) return `<div class="panel" style="margin-top:14px${monday ? ";border:2px solid var(--ball-deep)" : ""}">${monday ? `<div class="label" style="color:var(--ball-deep)">Es lunes · revisa ${other ? "su" : "tu"} semana</div>` : ""}${head}${sub}
     <div style="margin-top:8px;font-size:15px">${weekSummary(wp)}</div>
-    <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn sm" data-wkedit="1">${has ? "Cambiar mi semana" : "Poner mis días"}</button>${wp.thisWeek ? `<button class="btn ghost sm" data-wkreset="1">Volver a mi semana habitual</button>` : ""}</div></div>`;
+    <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn sm" data-wkedit="1">${other ? (has ? "Cambiar su semana" : "Poner sus días de esta semana") : has ? "Cambiar mi semana" : "Poner mis días"}</button>${wp.thisWeek ? `<button class="btn ghost sm" data-wkreset="1">${other ? "Volver a su semana habitual" : "Volver a mi semana habitual"}</button>` : ""}</div></div>`;
   const chips = (cls, has2) => `<span class="pick days" style="margin-top:6px">${DOW_SHORT.map((d, i) => `<label class="pick-i"><input type="checkbox" class="${cls}" value="${i}" ${has2(i) ? "checked" : ""}> ${d}</label>`).join("")}</span>`;
   return `<div class="panel" style="margin-top:14px">${head}
     <div class="field full" style="margin-top:10px"><span class="label">Días de físico y hora</span>${chips("f-fdia", (i) => i in wp.fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(wp.fis)}</div></div>
     ${padel ? `<div class="field full" style="margin-top:12px"><span class="label">Días de pádel: tipo de partido y hora</span>${chips("f-pdia", (i) => i in wp.pad)}<div class="wk-rows" id="f-pad-rows">${padRows(wp.pad)}</div>
       <span class="muted" style="display:block;font-size:13px;margin-top:8px"><b>Técnico:</b> clase, entreno o partido suave. <b>Intenso:</b> partido de competición o muy exigente.</span></div>` : ""}
     <div class="row" style="margin-top:14px;gap:8px"><button class="btn" data-wksave="1">Guardar esta semana</button><button class="btn ghost" data-wkcancel="1">Cancelar</button></div>
-    <p class="muted" style="font-size:13px;margin:8px 0 0">Solo cambia esta semana. Tu semana habitual sigue en Perfil → Mis datos.</p></div>`;
+    <p class="muted" style="font-size:13px;margin:8px 0 0">${other ? "Solo cambia esta semana. Su semana habitual se cambia en su ficha → Editar datos." : "Solo cambia esta semana. Tu semana habitual sigue en Perfil → Mis datos."}</p></div>`;
 }
 async function saveMyWeek(reset) {
-  const base = me.week_plan || {}, weeks = { ...(base.weeks || {}) }, mon = mondayISO();
+  const who = me.is_admin && viewAs ? viewAs : me;
+  const base = who.week_plan || {}, weeks = { ...(base.weeks || {}) }, mon = mondayISO();
   if (reset) delete weeks[mon]; else weeks[mon] = readWeek();
   const plan = { fis: base.fis || {}, pad: base.pad || {} }; const pw = pruneWeeks(weeks); if (Object.keys(pw).length) plan.weeks = pw;
-  await rpc("save_week_plan", { p_user: me.id, p_plan: plan });
-  me.week_plan = plan; wkEdit = false; toast(reset ? "Vuelves a tu semana habitual" : "Semana guardada"); renderPlan();
+  await rpc("save_week_plan", { p_user: who.id, p_plan: plan });
+  who.week_plan = plan; const al = athletes.find((x) => x.id === who.id); if (al) al.week_plan = plan; wkEdit = false; toast(reset ? "Vuelve a la semana habitual" : "Semana guardada"); renderPlan();
 }
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-wkedit],[data-wkcancel],[data-wksave],[data-wkreset]"); if (!t) return;
@@ -1747,7 +1747,7 @@ document.addEventListener("click", async (e) => {
 });
 function weekPlanHTML(a) {
   const cur = effWP(a, true);
-  if (cur.thisWeek) return `<div class="panel"><h3>Su semana · esta semana (cambiada por el atleta)</h3><div style="margin-top:8px;font-size:15px">${weekSummary(cur)}</div></div>`;
+  if (cur.thisWeek) return `<div class="panel"><h3>Su semana · esta semana (cambiada)</h3><div style="margin-top:8px;font-size:15px">${weekSummary(cur)}</div></div>`;
   const wp = a.week_plan; if (!wp || (!Object.keys(wp.fis || {}).length && !Object.keys(wp.pad || {}).length)) return "";
   const rows = [];
   for (let i = 0; i < 7; i++) {
