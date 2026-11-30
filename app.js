@@ -1157,6 +1157,14 @@ function activHTML(pz, w) {
     `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small></span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3])}</div>`).join("");
   return rows ? `<div class="sec">Activación explosiva · antes de la fuerza</div>${rows}` : "";
 }
+// Pádel: ¿juega ese día? (lo que marcó en su semana; si no, los días de pádel de su ficha)
+function padelOn(who, day) {
+  if (day < 0) return false;
+  const pad = who?.week_plan?.pad;
+  return pad && Object.keys(pad).length ? String(day) in pad : (who?.padel_dows || []).includes(day);
+}
+// Día de fuerza sin partido: trote suave en zona 2 al terminar
+const z2HTML = () => `<div class="sec">Trote suave · zona 2</div><div class="ex"><span class="n">Trote suave en zona 2</span><span class="rx">15–20 min</span><span class="cue">Ritmo en el que puedes hablar con frases completas (60–70 % de tu frecuencia cardiaca máxima). Si te falta el aire, baja el ritmo o camina. Hoy no tienes partido.</span></div>`;
 function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const set = prog === 5 ? ISO.pp : [3].includes(prog) ? ISO.home : ISO.gym;
   const pick = (pool, k) => pool[(w * 2 + sessIdx * 3 + k) % pool.length];
@@ -1258,6 +1266,7 @@ function renderPlanCore() {
         const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}</div>`; }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
+      ${planProg === 1 && d.key === "fuerza" && !padelOn(who, dowOf(d)) ? z2HTML() : ""}
       <div class="note">${esc(d.note)}</div>
       <div class="done-row">${addonRender ? `<span class="pill">Sesión de carrera extra</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
   }).join("");
