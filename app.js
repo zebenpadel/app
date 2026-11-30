@@ -103,6 +103,34 @@ function rotating(prog, a) {
 }
 // w: semana del plan (1–8). w = "all": todas las sesiones distintas que puede hacer (para el entrenador)
 function sessionsFor(prog, a, w) {
+  let out = sessionsBase(prog, a, w);
+  if (w === "all") return out;
+  const fis = Object.keys(a?.week_plan?.fis || {}).map(Number).filter((i) => i >= 0 && i <= 6).sort((x, y) => x - y);
+  if (fis.length && fis.length >= out.length) out = out.map((d, i) => ({ ...d, when: DOW[fis[i]], fisDay: fis[i], hora: String(a.week_plan.fis[fis[i]] || "") }));
+  if ((+(a?.program_id || planProg) || 1) === 1 && a?.week_plan?.pad) out = matchAware(out, a.week_plan.pad, +w || 1);
+  return out;
+}
+// Pádel: si hay partido intenso, recoloca las sesiones de la semana (en los mismos días que entrena)
+// para que la explosividad y la fuerza no caigan el mismo día del partido ni el día antes.
+function matchAware(list, pad, w) {
+  const hard = Object.keys(pad).filter((i) => pad[i]?.t === "intenso").map(Number);
+  if (!hard.length || list.length < 1) return list;
+  const days = list.map((d) => dowDefault(d)); if (days.some((x) => x < 0)) return list;
+  const load = (k) => (k === "explo" ? 3 : k === "fuerza" ? 2 : k === "agil" ? (w % 2 === 0 ? 3 : 1) : 1);
+  const risk = (day) => (hard.includes(day) ? 2 : hard.includes((day + 1) % 7) ? 1.5 : 0);
+  const n = list.length; let best = list.map((_, i) => i), bestC = Infinity;
+  const perm = (arr, used) => {
+    if (arr.length === n) { const c = arr.reduce((t, j, i) => t + load(list[j].key) * risk(days[i]), 0); if (c < bestC - 1e-9) { bestC = c; best = arr.slice(); } return; }
+    for (let j = 0; j < n; j++) if (!used[j]) { used[j] = 1; arr.push(j); perm(arr, used); arr.pop(); used[j] = 0; }
+  };
+  perm([], []);
+  return best.map((j, i) => {
+    const slot = list[i], d = list[j], day = days[i];
+    const warn = risk(day) > 0 && load(d.key) >= 2 ? (hard.includes(day) ? "hoy" : "mañana") : "";
+    return { ...d, schedKey: slot.schedKey, when: DOW[day], fisDay: slot.fisDay, hora: slot.hora, moved: j !== i, matchWarn: warn };
+  });
+}
+function sessionsBase(prog, a, w) {
   if (!prog?.days) return [];
   const n = a?.custom?.freq || autoFreq(prog, a), rot = rotating(prog, a);
   const strip = (d) => String(d.title || "").replace(/^Día \d+\s*·\s*/i, "");
@@ -1220,8 +1248,9 @@ function renderPlanCore() {
     const doseAt = (i) => personalDose(pz, doseParts[Math.min(i, doseParts.length - 1)]);
     const k = `${week}-${d.key}`; const isDone = !!D[k];
     return `<article class="day" style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
-      <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
+      <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}${d.hora && dowOf(d) === d.fisDay ? ` · ${esc(d.hora)} h` : ""}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
       <div class="dose">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}</div></div>
+      ${d.matchWarn ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--danger)"><b>Partido intenso ${d.matchWarn}.</b> Haz esta sesión suave: quita 1 serie a cada ejercicio y no llegues al fallo.</div>` : d.moved ? `<div class="banner" style="margin:10px 16px 0">Sesión cambiada de día para que llegues fresco a tu partido intenso.</div>` : ""}
       ${planProg === 1 ? isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key), true) : ""}
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
       ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e, tag, i }) => { const [main, extra] = doseAt(i);
@@ -1383,15 +1412,39 @@ function athleteFields(a, levels, progId = 1) {
 }
 // Disponibilidad semanal: días de físico y, en pádel, días de pista
 function weekFields(a, padel) {
-  const opt = (v, t, cur) => `<option value="${v}" ${String(cur ?? "") === String(v) ? "selected" : ""}>${t}</option>`;
-  const fis = `<label class="field full"><span class="label">${padel ? "¿Cuántos días a la semana puedes entrenar el físico (gimnasio)?" : "¿Cuántos días a la semana puedes entrenar?"}</span><select id="f-dias"><option value="">Elige…</option>${[1, 2, 3, 4, 5, 6].map((n) => opt(n, n === 1 ? "1 día" : `${n} días`, a.want_days)).join("")}</select></label>`;
-  if (!padel) return fis + `<input type="hidden" id="f-padel" value=""><span hidden id="f-padel-box"></span>`;
-  const pd = a.padel_dows || [];
-  return fis + `<label class="field full"><span class="label">¿Cuántos días a la semana juegas o entrenas pádel?</span><select id="f-padel"><option value="">Elige…</option>${opt(0, "Ahora mismo ninguno", a.padel_days)}${[1, 2, 3, 4, 5, 6, 7].map((n) => opt(n, n === 1 ? "1 día" : `${n} días`, a.padel_days)).join("")}</select></label>
-    <label class="field full" id="f-padel-box" ${a.padel_days > 0 ? "" : "hidden"}><span class="label">¿Qué días juegas normalmente? Marca los que sean</span>
-      <span class="pick days" style="margin-top:6px">${DOW_SHORT.map((d, i) => `<label class="pick-i"><input type="checkbox" class="f-pdia" value="${i}" ${pd.includes(i) ? "checked" : ""}> ${d}</label>`).join("")}</span>
-      <span class="muted" style="display:block;font-size:13px;margin-top:6px">Así coloco el físico para que llegues fresco a tus partidos.</span></label>`;
+  const wp = a.week_plan || {}, fis = wp.fis || {}, pad = wp.pad || {};
+  const chips = (cls, has) => `<span class="pick days" style="margin-top:6px">${DOW_SHORT.map((d, i) => `<label class="pick-i"><input type="checkbox" class="${cls}" value="${i}" ${has(i) ? "checked" : ""}> ${d}</label>`).join("")}</span>`;
+  const fisBox = `<div class="field full" id="f-week" data-want="${esc(a.want_days ?? "")}" data-pdays="${esc(a.padel_days ?? "")}" data-pdows="${esc((a.padel_dows || []).join(","))}">
+      <span class="label">${padel ? "¿Qué días entrenas el físico (gimnasio)? Marca los días y pon la hora" : "¿Qué días vas a entrenar? Marca los días y pon la hora"}</span>
+      ${chips("f-fdia", (i) => i in fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(fis)}</div></div>`;
+  if (!padel) return fisBox;
+  const pdOld = (a.padel_dows || []);
+  return fisBox + `<div class="field full"><span class="label">¿Qué días juegas pádel? Marca los días, el tipo de partido y la hora</span>
+      ${chips("f-pdia", (i) => i in pad || (!wp.pad && pdOld.includes(i)))}<div class="wk-rows" id="f-pad-rows">${padRows(wp.pad ? pad : Object.fromEntries(pdOld.map((i) => [i, {}])))}</div>
+      <span class="muted" style="display:block;font-size:13px;margin-top:8px"><b>Técnico:</b> clase, entreno o partido suave. <b>Intenso:</b> partido de competición o muy exigente. Así coloco el físico para que llegues fresco a los partidos fuertes.</span>
+      <label class="pick-i" style="margin-top:10px"><input type="checkbox" id="f-nopadel" ${a.padel_days === 0 ? "checked" : ""}> Ahora mismo no juego pádel</label></div>`;
 }
+const fisRows = (fis) => Object.keys(fis).map(Number).sort((x, y) => x - y).map((i) => `<div class="wk-row"><b>${DOW[i]}</b><label class="wk-t"><span>Hora</span><input type="time" class="f-fh" data-day="${i}" value="${esc(fis[i] || "")}"></label></div>`).join("");
+const padRows = (pad) => Object.keys(pad).map(Number).sort((x, y) => x - y).map((i) => `<div class="wk-row pad"><b>${DOW[i]}</b>
+  <select class="f-pt" data-day="${i}" aria-label="Tipo de partido del ${DOW[i]}"><option value="">Tipo…</option><option value="tecnico" ${pad[i]?.t === "tecnico" ? "selected" : ""}>Técnico</option><option value="intenso" ${pad[i]?.t === "intenso" ? "selected" : ""}>Intenso</option></select>
+  <label class="wk-t"><span>Hora</span><input type="time" class="f-ph" data-day="${i}" value="${esc(pad[i]?.h || "")}"></label></div>`).join("");
+const HHMM = (v) => (/^\d{2}:\d{2}$/.test(v || "") ? v : "");
+function readWeek() {
+  const fis = {}, pad = {};
+  document.querySelectorAll(".f-fdia:checked").forEach((x) => { fis[x.value] = HHMM(document.querySelector(`.f-fh[data-day="${x.value}"]`)?.value); });
+  document.querySelectorAll(".f-pdia:checked").forEach((x) => { const t = document.querySelector(`.f-pt[data-day="${x.value}"]`)?.value;
+    pad[x.value] = { t: t === "tecnico" || t === "intenso" ? t : "", h: HHMM(document.querySelector(`.f-ph[data-day="${x.value}"]`)?.value) }; });
+  return { fis, pad };
+}
+document.addEventListener("change", (e) => {
+  if (e.target.classList?.contains("f-fdia") || e.target.classList?.contains("f-pdia")) {
+    const w = readWeek();
+    const fr = $("#f-fis-rows"); if (fr) fr.innerHTML = fisRows(w.fis);
+    const pr = $("#f-pad-rows"); if (pr) pr.innerHTML = padRows(w.pad);
+    if (e.target.classList.contains("f-pdia") && e.target.checked && $("#f-nopadel")) $("#f-nopadel").checked = false;
+  }
+  if (e.target.id === "f-nopadel" && e.target.checked) { document.querySelectorAll(".f-pdia:checked").forEach((x) => (x.checked = false)); const pr = $("#f-pad-rows"); if (pr) pr.innerHTML = ""; }
+});
 // Casillas de zonas y días: cuadrícula para que ningún nombre se corte en el móvil
 (() => { const st = document.createElement("style"); st.textContent = `
 .pick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -1405,6 +1458,14 @@ function weekFields(a, padel) {
 .pick.days .pick-i{position:relative;padding:11px 2px}
 .pick.days input{position:absolute;opacity:0;pointer-events:none}
 .pick-i:has(input:focus-visible){outline:2px solid var(--fg);outline-offset:2px}
+.wk-rows{display:grid;gap:8px;margin-top:8px}.wk-rows:empty{display:none}
+.wk-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--surface)}
+.wk-row b{flex:1 1 84px;font-size:15px}
+.wk-row.pad b{flex-basis:100%}
+.wk-row.pad select{flex:1 1 120px}
+.wk-row select{flex:0 0 auto;width:auto;min-width:108px;padding:8px 10px}
+.wk-t{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);text-transform:none;letter-spacing:0;font-weight:600}
+.wk-t input{width:auto;min-width:96px;padding:8px 8px}
 @media (max-width:380px){.pick:not(.days){grid-template-columns:1fr}}`; document.head.appendChild(st); })();
 const GOALS = ["Perder grasa", "Ganar músculo", "Rendir más en mi deporte", "Preparar una competición", "Salud y bienestar", "Volver tras una lesión", "Otro"];
 function readHealth() {
@@ -1412,9 +1473,19 @@ function readHealth() {
   return { p_has_injury: l === "" ? null : l === "si", p_injuries: $("#f-lesiones").value.replace(/[<>]/g, "").trim(),
     p_goal: $("#f-objetivo").value || null, p_goal_detail: $("#f-objetivo-txt").value.replace(/[<>]/g, "").trim(),
     p_zones: [...document.querySelectorAll(".f-zona:checked")].map((x) => x.value),
-    p_want_days: $("#f-dias")?.value ? +$("#f-dias").value : null,
-    p_padel_days: $("#f-padel")?.value !== "" && $("#f-padel") ? +$("#f-padel").value : null,
-    p_padel_dows: $("#f-padel")?.value > 0 ? [...document.querySelectorAll(".f-pdia:checked")].map((x) => +x.value) : null };
+    ...weekHealth() };
+}
+// Días y número de días: salen de lo que marca en "Su semana". Si no marca nada, se mantiene lo que tenía.
+function weekHealth() {
+  const box = $("#f-week"), w = readWeek(), fd = Object.keys(w.fis).map(Number), pd = Object.keys(w.pad).map(Number);
+  const old = (k) => (box?.dataset[k] !== "" && box?.dataset[k] != null ? box.dataset[k] : null);
+  const no = $("#f-nopadel")?.checked, hasPad = !!document.querySelector(".f-pdia");
+  return { p_want_days: fd.length || (old("want") != null ? +old("want") : null),
+    p_padel_days: !hasPad ? (old("pdays") != null ? +old("pdays") : null) : pd.length ? pd.length : no ? 0 : null,
+    p_padel_dows: !hasPad ? (old("pdows") ? old("pdows").split(",").map(Number) : null) : pd.length ? pd.sort((x, y) => x - y) : null };
+}
+function weekPlanOut() {
+  const w = readWeek(); return Object.keys(w.fis).length || Object.keys(w.pad).length ? w : null;
 }
 document.addEventListener("change", (e) => { if (e.target.id === "f-lesion") { const b = $("#f-lesion-box"); if (b) b.hidden = e.target.value !== "si"; } if (e.target.id === "f-padel") { const b = $("#f-padel-box"); if (b) b.hidden = !(+e.target.value > 0); } });
 function readFields() {
@@ -1603,7 +1674,20 @@ function healthHTML(a) {
     <p class="muted" style="margin:8px 0 0;font-size:13px">Cálculo por IMC (18,5–24,9). No distingue músculo de grasa: en atletas muy musculados puede salir alto sin que sobre peso.</p></div>` : "";
   const pdw = (a.padel_dows || []).slice().sort().map((i) => DOW_SHORT[i]).join(", ");
   const wk = `<div class="banner"><b>Su semana:</b> ${a.want_days ? `quiere entrenar el físico <b>${a.want_days} días</b>` : "días de físico sin contestar"}${(a.program_id || 1) === 1 ? ` · pádel: ${a.padel_days == null ? "sin contestar" : a.padel_days === 0 ? "ahora mismo no juega" : `<b>${a.padel_days} día${a.padel_days > 1 ? "s" : ""}</b>${pdw ? ` (${pdw})` : ""}`}` : ""}</div>`;
-  return goal + wk + inj + wt;
+  return goal + wk + weekPlanHTML(a) + inj + wt;
+}
+function weekPlanHTML(a) {
+  const wp = a.week_plan; if (!wp || (!Object.keys(wp.fis || {}).length && !Object.keys(wp.pad || {}).length)) return "";
+  const rows = [];
+  for (let i = 0; i < 7; i++) {
+    const f = wp.fis && i in wp.fis, p = wp.pad && wp.pad[i];
+    if (!f && !p) continue;
+    const parts = [];
+    if (f) parts.push(`Físico${wp.fis[i] ? ` ${esc(wp.fis[i])} h` : ""}`);
+    if (p) parts.push(`Pádel ${p.t === "intenso" ? `<b style="color:var(--danger)">intenso</b>` : p.t === "tecnico" ? "<b>técnico</b>" : "(sin tipo)"}${p.h ? ` ${esc(p.h)} h` : ""}`);
+    rows.push(`<div class="row" style="justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line)"><b style="min-width:84px">${DOW[i]}</b><span style="text-align:right">${parts.join(" · ")}</span></div>`);
+  }
+  return `<div class="panel"><h3>Su semana día a día</h3><div style="margin-top:8px;font-size:15px">${rows.join("")}</div></div>`;
 }
 function schedHTML() {
   const pr = detail?.prog; if (!pr?.days) return "";
@@ -1870,7 +1954,7 @@ document.addEventListener("click", async (e) => {
     if (t.id === "saveMe") {
       const f = readFields(); if (f.p_name.length < 2) return ($("#meMsg").textContent = "Escribe tu nombre.");
       t.disabled = true;
-      try { await rpc("update_my_profile", { ...f, p_notify: true }); await rpc("save_health_goal", { p_user: me.id, ...readHealth() }); me = await loadMe(); $("#who").textContent = initials(me.name); toast("Datos guardados"); $("#meMsg").textContent = ""; }
+      try { await rpc("update_my_profile", { ...f, p_notify: true }); await rpc("save_health_goal", { p_user: me.id, ...readHealth() }); await rpc("save_week_plan", { p_user: me.id, p_plan: weekPlanOut() }); me = await loadMe(); $("#who").textContent = initials(me.name); toast("Datos guardados"); $("#meMsg").textContent = ""; }
       catch (err) { $("#meMsg").textContent = err.message; } finally { t.disabled = false; }
       return;
     }
@@ -1985,7 +2069,7 @@ document.addEventListener("click", async (e) => {
     }
     if (t.id === "saveEdit") {
       const f = readFields(); if (f.p_name.length < 2) return ($("#editMsg").textContent = "El nombre no puede quedar vacío.");
-      try { await rpc("admin_update_athlete", { p_user: detail.a.id, ...f }); await rpc("save_health_goal", { p_user: detail.a.id, ...readHealth() }); athletes = await q(sb.from("profiles").select("*").order("name")); toast("Guardado"); renderAthlete(); }
+      try { await rpc("admin_update_athlete", { p_user: detail.a.id, ...f }); await rpc("save_health_goal", { p_user: detail.a.id, ...readHealth() }); await rpc("save_week_plan", { p_user: detail.a.id, p_plan: weekPlanOut() }); athletes = await q(sb.from("profiles").select("*").order("name")); toast("Guardado"); renderAthlete(); }
       catch (err) { $("#editMsg").textContent = err.message; }
       return;
     }
