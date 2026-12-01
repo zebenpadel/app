@@ -2641,6 +2641,8 @@ function chartTests(r) {
 //  CARGA MÁXIMA EN LA SESIÓN: al terminar, el atleta apunta el peso de cada ejercicio
 // =====================================================================
 const NO_LOAD = /carrera|trote|descanso|skierg|ergómetro|ergometro|bici|burpee|salto|sprint|plancha|hollow|dead ?bug|pallof|copenhague|flexiones|dominadas|nórdico|nordico|movilidad|estiramiento|comba|escalera|agilidad|lanzamiento|reacción|reaccion|desplazamiento|isométric|isometric|respiración|respiracion|caminar|andar|foam|rodillo|activación|activacion/i;
+// "4×6 · RPE 8" → "4x6" (el formato corto que acepta la base de datos)
+function setsOf(dose) { const m = String(dose || "").match(/(\d{1,2})\s*[×xX]\s*(\d{1,3})/); return m ? `${m[1]}x${m[2]}` : null; }
 function loadable(name, dose) { return !NO_LOAD.test(name || "") && /\d+\s*[×x]\s*\d+/.test(dose || ""); }
 const loadCache = {}, loadLoading = new Set();
 function lastKg(who, name) {
@@ -2666,19 +2668,19 @@ function loadBoxHTML(list, who, k, other) {
     <p class="muted" style="font-size:13px;margin:6px 0 8px">${other ? "El peso más alto que ha movido en cada ejercicio." : "Al terminar, pon el peso más alto que has movido en cada ejercicio. Deja en blanco los que no hayas hecho."}</p>
     ${rows.map(([n, dose], i) => { const lk = lastKg(who, n); return `<div class="row" style="justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)">
       <label for="ld-${esc(k)}-${i}" style="min-width:0;flex:1;font-size:14px"><b>${esc(n)}</b><br><span class="muted" style="font-size:12px">${lk ? `Última: ${lk.last.toLocaleString("es-ES")} kg · Mejor: ${lk.best.toLocaleString("es-ES")} kg` : "Sin registros todavía"}</span></label>
-      <span class="row" style="gap:6px;flex-shrink:0"><input id="ld-${esc(k)}-${i}" class="ld-in" type="number" inputmode="decimal" min="0" max="500" step="0.5" placeholder="${lk ? esc(String(lk.last)) : "kg"}" data-ex="${esc(n)}" data-dose="${esc(dose)}" style="width:84px;padding:10px;font-size:16px;text-align:center"><span class="muted" style="font-size:13px">kg</span></span></div>`; }).join("")}
+      <span class="row" style="gap:6px;flex-shrink:0"><input id="ld-${esc(k)}-${i}" class="ld-in" type="number" inputmode="decimal" min="0" max="400" step="0.5" placeholder="${lk ? esc(String(lk.last)) : "kg"}" data-ex="${esc(n)}" data-dose="${esc(dose)}" style="width:84px;padding:10px;font-size:16px;text-align:center"><span class="muted" style="font-size:13px">kg</span></span></div>`; }).join("")}
     <button class="btn" style="width:100%;margin-top:10px" data-ldsave="${esc(k)}">Guardar cargas</button>
   </details>`;
 }
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-ldsave]"); if (!t) return;
   const box = t.closest(".ldbox"), who = viewAs && tab === "plan" && me.is_admin ? viewAs : me;
-  const vals = [...box.querySelectorAll(".ld-in")].map((x) => ({ ex: x.dataset.ex, dose: x.dataset.dose, kg: parseFloat(String(x.value).replace(",", ".")) })).filter((v) => isFinite(v.kg) && v.kg > 0 && v.kg <= 500);
+  const vals = [...box.querySelectorAll(".ld-in")].map((x) => ({ ex: x.dataset.ex, dose: x.dataset.dose, kg: parseFloat(String(x.value).replace(",", ".")) })).filter((v) => isFinite(v.kg) && v.kg > 0 && v.kg <= 400);
   if (!vals.length) { toast("Escribe al menos un peso"); return; }
   t.disabled = true;
   try {
     const day = todayISO();
-    for (const v of vals) await rpc("add_load", { p_user: who.id, p_exercise: v.ex, p_kg: v.kg, p_sets: v.dose || null, p_rpe: null, p_day: day });
+    for (const v of vals) await rpc("add_load", { p_user: who.id, p_exercise: v.ex, p_kg: v.kg, p_sets: setsOf(v.dose), p_rpe: null, p_day: day });
     loadCache[who.id] = [...vals.map((v) => ({ exercise: v.ex, kg: v.kg, day })), ...(loadCache[who.id] || [])];
     if (who.id === me.id) myLoads = []; // se recargan al abrir Mi progreso
     const ups = vals.filter((v) => { const prev = (loadCache[who.id] || []).filter((x) => x.day < day && String(x.exercise).toLowerCase() === v.ex.toLowerCase()); return prev.length && v.kg > Math.max(...prev.map((x) => +x.kg)); }).length;
