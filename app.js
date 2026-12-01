@@ -1304,7 +1304,7 @@ function renderPlanCore() {
     if (planProg === 2) d = hyroxDay(d, week, level, p, Math.max(0, SD.findIndex((x) => x.key === d.key)));
     const doseParts = String(d.doseOv || P.dose[d.key][level][p]).split("|");
     const doseAt = (i) => personalDose(pz, doseParts[Math.min(i, doseParts.length - 1)]);
-    const k = `${week}-${d.key}`; const isDone = !!D[k];
+    const k = `${week}-${d.key}`; const isDone = !!D[k]; const ldList = [];
     return `<article class="day" style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
       <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}${d.hora && dowOf(d) === d.fisDay ? ` · ${esc(d.hora)} h` : who.runHours?.[dowOf(d)] ? ` · ${esc(who.runHours[dowOf(d)])} h` : ""}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
       <button type="button" class="dose dose-btn" data-timer-rest="${esc(d.restOv || P.rest[d.key][p])}" aria-label="Abrir el reloj con este descanso">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}<span class="dose-clock">⏱ Reloj</span></button></div>
@@ -1313,10 +1313,11 @@ function renderPlanCore() {
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
       ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e, tag, i }) => { const [main, extra] = doseAt(i);
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}</div>`; }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main)) ldList.push([e[0], main]); return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}</div>`; }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
+      ${!addonRender && !d.isRun && !(me.is_admin && !other) ? loadBoxHTML(ldList, who, k, other) : ""}
       <div class="note">${esc(d.note)}</div>
       <div class="done-row">${addonRender || d.isRun ? `<span class="pill">🏃 Sesión de carrera</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
   }).join("");
@@ -2635,3 +2636,53 @@ function chartTests(r) {
   }).join("");
   return mini ? `<div class="rp-kpis" style="margin-top:6px">${mini}</div>` : "";
 }
+
+// =====================================================================
+//  CARGA MÁXIMA EN LA SESIÓN: al terminar, el atleta apunta el peso de cada ejercicio
+// =====================================================================
+const NO_LOAD = /carrera|trote|descanso|skierg|ergómetro|ergometro|bici|burpee|salto|sprint|plancha|hollow|dead ?bug|pallof|copenhague|flexiones|dominadas|nórdico|nordico|movilidad|estiramiento|comba|escalera|agilidad|lanzamiento|reacción|reaccion|desplazamiento|isométric|isometric|respiración|respiracion|caminar|andar|foam|rodillo|activación|activacion/i;
+function loadable(name, dose) { return !NO_LOAD.test(name || "") && /\d+\s*[×x]\s*\d+/.test(dose || ""); }
+const loadCache = {}, loadLoading = new Set();
+function lastKg(who, name) {
+  const L = loadCache[who.id]; if (!L) return null;
+  const n = String(name).trim().toLowerCase(); let best = null, last = null;
+  L.forEach((x) => { if (String(x.exercise || "").trim().toLowerCase() !== n || x.kg == null) return; if (!last || x.day > last.day) last = x; if (best == null || +x.kg > best) best = +x.kg; });
+  return last ? { last: +last.kg, day: last.day, best } : null;
+}
+function ensureLoads(who) {
+  if (loadCache[who.id] || loadLoading.has(who.id)) return;
+  loadLoading.add(who.id);
+  q(sb.from("loads").select("exercise,kg,day").eq("user_id", who.id).order("day", { ascending: false }).limit(1000))
+    .then((r) => { loadCache[who.id] = r || []; if (tab === "plan") renderPlan(); })
+    .catch(() => { loadCache[who.id] = []; })
+    .finally(() => loadLoading.delete(who.id));
+}
+function loadBoxHTML(list, who, k, other) {
+  if (!list.length) return "";
+  ensureLoads(who);
+  const seen = new Set(), rows = list.filter(([n]) => { const key = n.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; });
+  return `<details class="ldbox" style="margin:12px 16px 0;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface)">
+    <summary style="cursor:pointer;font-weight:700;font-size:15px">📝 ${other ? "Apuntar sus cargas de hoy" : "Apunta tu carga máxima de hoy"}</summary>
+    <p class="muted" style="font-size:13px;margin:6px 0 8px">${other ? "El peso más alto que ha movido en cada ejercicio." : "Al terminar, pon el peso más alto que has movido en cada ejercicio. Deja en blanco los que no hayas hecho."}</p>
+    ${rows.map(([n, dose], i) => { const lk = lastKg(who, n); return `<div class="row" style="justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)">
+      <label for="ld-${esc(k)}-${i}" style="min-width:0;flex:1;font-size:14px"><b>${esc(n)}</b><br><span class="muted" style="font-size:12px">${lk ? `Última: ${lk.last.toLocaleString("es-ES")} kg · Mejor: ${lk.best.toLocaleString("es-ES")} kg` : "Sin registros todavía"}</span></label>
+      <span class="row" style="gap:6px;flex-shrink:0"><input id="ld-${esc(k)}-${i}" class="ld-in" type="number" inputmode="decimal" min="0" max="500" step="0.5" placeholder="${lk ? esc(String(lk.last)) : "kg"}" data-ex="${esc(n)}" data-dose="${esc(dose)}" style="width:84px;padding:10px;font-size:16px;text-align:center"><span class="muted" style="font-size:13px">kg</span></span></div>`; }).join("")}
+    <button class="btn" style="width:100%;margin-top:10px" data-ldsave="${esc(k)}">Guardar cargas</button>
+  </details>`;
+}
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-ldsave]"); if (!t) return;
+  const box = t.closest(".ldbox"), who = viewAs && tab === "plan" && me.is_admin ? viewAs : me;
+  const vals = [...box.querySelectorAll(".ld-in")].map((x) => ({ ex: x.dataset.ex, dose: x.dataset.dose, kg: parseFloat(String(x.value).replace(",", ".")) })).filter((v) => isFinite(v.kg) && v.kg > 0 && v.kg <= 500);
+  if (!vals.length) { toast("Escribe al menos un peso"); return; }
+  t.disabled = true;
+  try {
+    const day = todayISO();
+    for (const v of vals) await rpc("add_load", { p_user: who.id, p_exercise: v.ex, p_kg: v.kg, p_sets: v.dose || null, p_rpe: null, p_day: day });
+    loadCache[who.id] = [...vals.map((v) => ({ exercise: v.ex, kg: v.kg, day })), ...(loadCache[who.id] || [])];
+    if (who.id === me.id) myLoads = []; // se recargan al abrir Mi progreso
+    const ups = vals.filter((v) => { const prev = (loadCache[who.id] || []).filter((x) => x.day < day && String(x.exercise).toLowerCase() === v.ex.toLowerCase()); return prev.length && v.kg > Math.max(...prev.map((x) => +x.kg)); }).length;
+    toast(ups ? `Cargas guardadas · ¡${ups} récord${ups > 1 ? "s" : ""}! 💪` : "Cargas guardadas");
+    renderPlan();
+  } catch (err) { toast(err.message || "No se han podido guardar"); t.disabled = false; }
+});
