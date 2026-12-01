@@ -1440,7 +1440,7 @@ async function renderMyProgress() {
   $("#app").innerHTML = `<p class="muted" style="margin-top:24px">Cargando…</p>`;
   try { const r = await fetchRecords(me.id); myLoads = r.l; myTests = r.t; } catch (e) { $("#app").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (tab !== "progreso") return;
-  $("#app").innerHTML = `<h2>Mi progreso</h2>${recordsHTML(myLoads, myTests, me.weight_kg)}`;
+  $("#app").innerHTML = `<h2>Mi progreso</h2><button class="btn" style="width:100%;margin:4px 0 14px" data-myreport="1">📊 Mi resumen del mes</button>${recordsHTML(myLoads, myTests, me.weight_kg)}`;
 }
 
 // =====================================================================
@@ -1846,6 +1846,7 @@ async function renderAthlete() {
   const t = todayISO();
   $("#app").innerHTML = `
   <button class="back" id="back">← Volver a atletas</button>
+  <button class="btn ghost sm" style="margin:6px 0 4px" data-report-one="${esc(a.id)}" data-from-detail="1">📊 Resumen del mes de ${esc(a.name.split(" ")[0])}</button>
   <div class="row" style="gap:12px;margin-top:6px"><span class="avatar">${esc(initials(a.name))}</span>
     <div style="min-width:0;flex:1"><h2 style="margin:0">${esc(a.name)}</h2>${accessPill(a)} <span class="muted" style="font-size:13px">${esc(a.level)}${(a.program_id || 1) === 1 ? ` · ${esc(a.side)}` : ""}</span></div></div>
   <div class="stats">
@@ -2046,13 +2047,15 @@ async function edClick(t) {
 // =====================================================================
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("button,[data-tab]"); if (!t) return;
+    if (t.dataset.myreport) { myReport = t.dataset.myreport === "1"; return myReport ? renderReportOne(me, true) : renderMyProgress(); }
+    if (t.dataset.reportPrint && !me?.is_admin) { document.body.classList.add("printing"); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove("printing"), 500); }, 50); return; }
   try {
     if (t.dataset.auth) return renderAuth(t.dataset.auth);
     if (t.id === "doLogin") return await doLogin(t);
     if (t.id === "doSignup") return await doSignup(t);
     if (t.id === "doForgot") return await doForgot(t);
     if (!me) return;
-    if (t.dataset.tab) { openId = null; reportOn = false; return go(t.dataset.tab); }
+    if (t.dataset.tab) { openId = null; reportOn = false; reportOne = null; myReport = false; return go(t.dataset.tab); }
     if (t.dataset.addon) { addonView = t.dataset.addon === "1"; return renderPlan(); }
     if (t.dataset.myprog) { t.disabled = true; try { await rpc("set_my_program", { p_program: +t.dataset.myprog }); me = await loadMe(); setModality(); toast(`Actividad: ${progName(myProg())}`); renderProfile(); } catch (err) { toast(err.message); t.disabled = false; } return; }
     if (t.id === "who") { openId = null; return go("perfil"); }
@@ -2101,7 +2104,11 @@ document.addEventListener("click", async (e) => {
     if (!me.is_admin) return;
     if (tab === "editor" && (await edClick(t))) return;
     if (t.dataset.open) { openId = t.dataset.open; detail = null; reportOn = false; return renderAthlete(); }
-    if (t.dataset.report) { reportOn = t.dataset.report === "1"; return renderAthletes(); }
+    if (t.dataset.report) { reportOn = t.dataset.report === "1"; reportOne = null; return renderAthletes(); }
+    if (t.dataset.reportOne) {
+      if (t.dataset.reportOne === "0") { const back = reportFromDetail; reportOne = null; reportFromDetail = false; if (back) { reportOn = false; openId = back; return renderAthlete(); } return renderAthletes(); }
+      reportOne = t.dataset.reportOne; reportOn = true; reportFromDetail = t.dataset.fromDetail ? reportOne : false; openId = null; return renderAthletes();
+    }
     if (t.dataset.reportPrint) { document.body.classList.add("printing"); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove("printing"), 500); }, 50); return; }
     if (t.dataset.cweek) {
       const cu = JSON.parse(JSON.stringify(detail.custom || {})), w = +t.dataset.cweek;
@@ -2418,25 +2425,24 @@ const sign = (x, dec = 1) => (x > 0 ? "+" : "") + (Math.round(x * 10 ** dec) / 1
 const trend = (delta, goodUp, unit, dec = 1) => (delta == null || !isFinite(delta) || delta === 0 ? `<span class="muted">sin cambio</span>`
   : goodUp == null ? `<b>${sign(delta, dec)} ${unit}</b>` : `<span class="${(delta > 0) === goodUp ? "rp-up" : "rp-down"}">${sign(delta, dec)} ${unit}</span>`);
 
-async function renderReport() {
-  $("#app").innerHTML = `<p class="muted" style="margin-top:24px">Preparando el resumen…</p>`;
+// Datos de los atletas del resumen (uno o varios)
+async function reportData(list) {
+  const ids = list.map((a) => a.id); let S = [], L = [], T = [], progs = {};
+  if (ids.length) [S, L, T] = await Promise.all([
+    q(sb.from("sessions_done").select("*").in("user_id", ids)),
+    q(sb.from("loads").select("*").in("user_id", ids).order("day", { ascending: true }).limit(5000)),
+    q(sb.from("tests").select("*").in("user_id", ids).order("day", { ascending: true }).limit(2000)),
+  ]);
+  const pids = [...new Set(list.map((a) => +a.program_id || 1))];
+  (await Promise.all(pids.map((id) => (id === planProg && P ? Promise.resolve(P) : loadProgram(id).catch(() => null))))).forEach((p, i) => (progs[pids[i]] = p));
+  return { S, L, T, progs };
+}
+// self = true: el atleta ve el suyo (textos hablándole a él)
+function reportRows(list, data, self) {
+  const { S, L, T, progs } = data;
   const today = todayISO(), since = addDays(today, -30);
-  const all = athletes.filter((a) => !a.is_admin);
-  const list = all.filter((a) => { const st = startOf(a); return st && daysBetween(st, today) >= 30; });
-  const ids = list.map((a) => a.id);
-  let S = [], L = [], T = [], progs = {};
-  try {
-    if (ids.length) [S, L, T] = await Promise.all([
-      q(sb.from("sessions_done").select("*").in("user_id", ids)),
-      q(sb.from("loads").select("*").in("user_id", ids).order("day", { ascending: true }).limit(5000)),
-      q(sb.from("tests").select("*").in("user_id", ids).order("day", { ascending: true }).limit(2000)),
-    ]);
-    const pids = [...new Set(list.map((a) => +a.program_id || 1))];
-    (await Promise.all(pids.map((id) => loadProgram(id).catch(() => null)))).forEach((p, i) => (progs[pids[i]] = p));
-  } catch (e) { $("#app").innerHTML = `<button class="back" data-report="0">← Volver a atletas</button><div class="empty">${esc(e.message)}</div>`; return; }
-  if (tab !== "atletas" || !reportOn) return;
   const dateOf = (r) => String(r.done_at || r.created_at || r.at || "").slice(0, 10);
-  const rows = list.map((a) => {
+  return list.map((a) => {
     const prog = progs[+a.program_id || 1], D = {}, mine = S.filter((x) => x.user_id === a.id);
     mine.forEach((x) => (D[`${x.week}-${x.day}`] = true));
     const hasDates = mine.some((x) => dateOf(x));
@@ -2468,33 +2474,36 @@ async function renderReport() {
     const wp = effWP(a, true), fisN = Object.keys(wp.fis || {}).length, padN = Object.keys(wp.pad || {}).length, hardN = Object.values(wp.pad || {}).filter((x) => x?.t === "intenso").length;
     const daysLeft = a.paid_until ? daysBetween(today, a.paid_until) : null;
     const alerts = [], good = [];
-    if (adh != null && adh < 60) alerts.push(`Cumplimiento bajo (${pct(adh)}). Habla con ${esc(a.name.split(" ")[0])}: quizá bajar a ${Math.max(1, (perWeek || 3) - 1)} días por semana.`);
-    else if (adh != null && adh >= 85) good.push(`Muy constante: ${pct(adh)} de las sesiones.`);
-    if (!lm.length) alerts.push("No ha apuntado cargas este mes: pídele que registre los pesos para ver su progreso.");
-    if (prog_ex.some((e) => e.d > 0)) good.push(`Sube carga en ${prog_ex.filter((e) => e.d > 0).length} ejercicio${prog_ex.filter((e) => e.d > 0).length > 1 ? "s" : ""}.`);
-    if (prog_ex.length && prog_ex.every((e) => e.d <= 0)) alerts.push("Las cargas no suben este mes: revisa técnica, descanso o si toca semana de descarga.");
-    if (!ta.length) alerts.push("No tiene ningún test: hazle el test (salto, sprint, agilidad y peso) para medir su progreso.");
-    else if (tl && tl.day < addDays(today, -45)) alerts.push(`Último test hace ${daysBetween(tl.day, today)} días: toca repetirlo.`);
-    if (dT("jump") > 0) good.push(`Salta más: ${sign(dT("jump"))} cm.`);
+    const nUp = prog_ex.filter((e) => e.d > 0).length;
+    if (adh != null && adh < 60) alerts.push(self ? `Este mes has hecho el ${pct(adh)} de tus sesiones. Si te cuesta, díselo a tu entrenador y ajustamos los días.` : `Cumplimiento bajo (${pct(adh)}). Habla con ${esc(a.name.split(" ")[0])}: quizá bajar a ${Math.max(1, (perWeek || 3) - 1)} días por semana.`);
+    else if (adh != null && adh >= 85) good.push(self ? `¡Muy constante! Has hecho el ${pct(adh)} de tus sesiones.` : `Muy constante: ${pct(adh)} de las sesiones.`);
+    if (!lm.length) alerts.push(self ? "No has apuntado cargas este mes. Apunta los pesos en Mi progreso para ver cómo mejoras." : "No ha apuntado cargas este mes: pídele que registre los pesos para ver su progreso.");
+    if (nUp) good.push(`${self ? "Has subido" : "Sube"} carga en ${nUp} ejercicio${nUp > 1 ? "s" : ""}.`);
+    if (prog_ex.length && prog_ex.every((e) => e.d <= 0)) alerts.push(self ? "Tus cargas no han subido este mes. Cuida la técnica y el descanso; si toca, sube un poco." : "Las cargas no suben este mes: revisa técnica, descanso o si toca semana de descarga.");
+    if (!ta.length) alerts.push(self ? "Aún no tienes ningún test. Pide a tu entrenador hacer el test (salto, sprint, agilidad y peso)." : "No tiene ningún test: hazle el test (salto, sprint, agilidad y peso) para medir su progreso.");
+    else if (tl && tl.day < addDays(today, -45)) alerts.push(`${self ? "Tu último test fue" : "Último test"} hace ${daysBetween(tl.day, today)} días: toca repetirlo.`);
+    if (dT("jump") > 0) good.push(`${self ? "Saltas" : "Salta"} más: ${sign(dT("jump"))} cm.`);
     if (dT("sprint") < 0) good.push(`Más rápido en sprint: ${sign(dT("sprint"), 2)} s.`);
-    if (a.has_injury || (a.injury_zones || []).length) alerts.push(`Molestias o lesión${(a.injury_zones || []).length ? `: ${esc(a.injury_zones.join(", "))}` : ""}. Revisa cómo va.`);
-    if (daysLeft != null && daysLeft < 0) alerts.push(`El acceso caducó el ${fmtDate(a.paid_until)}.`);
-    else if (daysLeft != null && daysLeft <= 10) alerts.push(`El acceso caduca en ${daysLeft} días (${fmtDate(a.paid_until)}): recuérdale renovar.`);
-    if (!a.active) alerts.push("Su acceso está desactivado.");
-    if (week === 8) alerts.push("Está en la última semana del plan: prepara el siguiente bloque.");
-    return { a, prog, dn, tot, done30, exp30, adh, week, phase, perWeek, lm, prog_ex, tl, tp, dT, wNow, wPrev, fisN, padN, hardN, daysLeft, alerts, good, days: daysBetween(startOf(a), today), hasDates };
+    if (dT("agility") < 0) good.push(`Más ágil: ${sign(dT("agility"), 2)} s en el test de agilidad.`);
+    if (a.has_injury || (a.injury_zones || []).length) alerts.push(self ? `Tienes marcadas molestias${(a.injury_zones || []).length ? ` en: ${esc(a.injury_zones.join(", "))}` : ""}. Si siguen, coméntalo con tu entrenador.` : `Molestias o lesión${(a.injury_zones || []).length ? `: ${esc(a.injury_zones.join(", "))}` : ""}. Revisa cómo va.`);
+    if (daysLeft != null && daysLeft < 0) alerts.push(`${self ? "Tu acceso caducó" : "El acceso caducó"} el ${fmtDate(a.paid_until)}.`);
+    else if (daysLeft != null && daysLeft <= 10) alerts.push(self ? `Tu plan caduca en ${daysLeft} días (${fmtDate(a.paid_until)}). Habla con tu entrenador para renovar.` : `El acceso caduca en ${daysLeft} días (${fmtDate(a.paid_until)}): recuérdale renovar.`);
+    if (!self && !a.active) alerts.push("Su acceso está desactivado.");
+    if (week === 8) alerts.push(self ? "Estás en la última semana del plan. ¡Termina fuerte! Tu entrenador te preparará el siguiente bloque." : "Está en la última semana del plan: prepara el siguiente bloque.");
+    const wk = prog?.days ? [1, 2, 3, 4, 5, 6, 7, 8].map((w) => { const sd = sessionsFor(prog, a, w); return { w, plan: sd.length, done: sd.filter((d) => D[`${w}-${d.key}`]).length }; }) : [];
+    return { a, prog, wk, la, ta, dn, tot, done30, exp30, adh, week, phase, perWeek, lm, prog_ex, tl, tp, dT, wNow, wPrev, fisN, padN, hardN, daysLeft, alerts, good, days: startOf(a) ? Math.max(0, daysBetween(startOf(a), today)) : 0, hasDates };
   });
-  const k = rows.filter((r) => r.adh != null), avgAdh = k.length ? k.reduce((t, r) => t + r.adh, 0) / k.length : null;
-  const mes = new Date(today + "T12:00:00").toLocaleDateString("es-ES", { month: "long", year: "numeric" });
-  const card = (r) => {
+}
+// Ficha del resumen de un atleta
+function reportCard(r, self, solo) {
     const a = r.a;
-    const exRows = r.prog_ex.slice(0, 6).map((e) => `<tr><td>${esc(e.name)}</td><td>${e.from.toLocaleString("es-ES")} → <b>${e.to.toLocaleString("es-ES")} kg</b></td><td>${trend(e.d, true, "kg")}</td><td>${e.best.toLocaleString("es-ES")} kg</td></tr>`).join("");
+    const exRows = r.prog_ex.slice(0, solo ? 12 : 6).map((e) => `<tr><td>${esc(e.name)}</td><td>${e.from.toLocaleString("es-ES")} → <b>${e.to.toLocaleString("es-ES")} kg</b></td><td>${trend(e.d, true, "kg")}</td><td>${e.best.toLocaleString("es-ES")} kg</td></tr>`).join("");
     const tRow = (lbl, key, goodUp, unit, dec) => r.tl && r.tl[key] != null ? `<tr><td>${lbl}</td><td><b>${(+r.tl[key]).toLocaleString("es-ES")} ${unit}</b></td><td>${r.tp && r.tp[key] != null ? `${(+r.tp[key]).toLocaleString("es-ES")} ${unit}` : "—"}</td><td>${trend(r.dT(key), goodUp, unit, dec)}</td></tr>` : "";
     const tests = r.tl ? `<div class="rp-wrap"><table class="rp-table"><thead><tr><th>Test</th><th>Último (${fmtDate(r.tl.day)})</th><th>Anterior${r.tp ? ` (${fmtDate(r.tp.day)})` : ""}</th><th>Cambio</th></tr></thead><tbody>
       ${tRow("Salto", "jump", true, "cm", 1)}${tRow("Sprint", "sprint", false, "s", 2)}${tRow("Agilidad", "agility", false, "s", 2)}${tRow("Peso", "weight", null, "kg", 1)}</tbody></table></div>` : `<p class="muted" style="font-size:14px">Sin tests registrados.</p>`;
     return `<div class="panel" style="margin-top:14px">
       <div class="row" style="justify-content:space-between;gap:10px;align-items:flex-start"><div style="min-width:0"><h3 style="margin:0">${esc(a.name)}</h3>
-        <div class="muted" style="font-size:13px;margin-top:2px">${esc(progName(a.program_id))}${addonOf(a) ? ` + carrera ${addonOf(a).prog === 7 ? "10" : "5"} km` : ""} · ${esc(a.level || "—")} · lleva ${antig(r.days)}</div></div>${accessPill(a)}</div>
+        <div class="muted" style="font-size:13px;margin-top:2px">${esc(progName(a.program_id))}${addonOf(a) ? ` + carrera ${addonOf(a).prog === 7 ? "10" : "5"} km` : ""} · ${esc(a.level || "—")} · ${self ? "llevas" : "lleva"} ${antig(r.days)}</div></div>${self ? "" : accessPill(a)}</div>
       <div class="rp-kpis">
         <div class="rp-k"><div class="label">Cumplimiento</div><b>${pct(r.adh)}</b><small>${r.done30 != null ? `${r.done30} de ~${r.exp30} sesiones en 30 días` : "sesiones hechas de las que tocaban"}</small></div>
         <div class="rp-k"><div class="label">Plan</div><b>${r.week ? `Semana ${wkLabel(r.week)}` : "—"}</b><small>${esc(r.phase || "")}</small></div>
@@ -2502,20 +2511,51 @@ async function renderReport() {
         <div class="rp-k"><div class="label">Cargas del mes</div><b>${r.lm.length}</b><small>${r.prog_ex.length} ejercicio${r.prog_ex.length === 1 ? "" : "s"}</small></div>
       </div>
       <div style="margin-top:10px;font-size:14px;line-height:1.5">
-        <b>Ficha:</b> ${a.age ?? "—"} años · ${a.height_cm ?? "—"} cm · ${r.wNow != null ? (+r.wNow).toLocaleString("es-ES") : "—"} kg${r.wPrev != null && r.wNow != null ? ` (${trend(+r.wNow - +r.wPrev, null, "kg")} este mes)` : ""}${a.goal ? ` · Objetivo: ${esc(a.goal)}` : ""}<br>
-        <b>Su semana:</b> ${r.fisN ? `${r.fisN} días de físico` : `${a.want_days ?? "—"} días de entreno`}${(+a.program_id || 1) === 1 ? ` · ${r.padN || a.padel_days || 0} de pádel${r.hardN ? ` (${r.hardN} intenso${r.hardN > 1 ? "s" : ""})` : ""}` : ""}
+        <b>${self ? "Tus datos" : "Ficha"}:</b> ${a.age ?? "—"} años · ${a.height_cm ?? "—"} cm · ${r.wNow != null ? (+r.wNow).toLocaleString("es-ES") : "—"} kg${r.wPrev != null && r.wNow != null ? ` (${trend(+r.wNow - +r.wPrev, null, "kg")} este mes)` : ""}${a.goal ? ` · Objetivo: ${esc(a.goal)}` : ""}<br>
+        <b>${self ? "Tu semana" : "Su semana"}:</b> ${r.fisN ? `${r.fisN} días de físico` : `${a.want_days ?? "—"} días de entreno`}${(+a.program_id || 1) === 1 ? ` · ${r.padN || a.padel_days || 0} de pádel${r.hardN ? ` (${r.hardN} intenso${r.hardN > 1 ? "s" : ""})` : ""}` : ""}
       </div>
+      ${chartWeeks(r)}
+      ${chartLoads(r)}
       <div class="label" style="margin-top:12px">Progreso de cargas (últimos 30 días)</div>
       ${exRows ? `<div class="rp-wrap"><table class="rp-table"><thead><tr><th>Ejercicio</th><th>Peso</th><th>Cambio</th><th>Mejor marca</th></tr></thead><tbody>${exRows}</tbody></table></div>` : `<p class="muted" style="font-size:14px;margin:6px 0">Sin cargas apuntadas este mes.</p>`}
-      <div class="label" style="margin-top:12px">Tests físicos</div>${tests}
-      <div class="label" style="margin-top:12px">Lo que va bien y a vigilar</div>
-      ${r.good.map((g) => `<div class="rp-ok">✓ ${g}</div>`).join("")}${r.alerts.map((x) => `<div class="rp-alert">⚠ ${x}</div>`).join("")}${!r.good.length && !r.alerts.length ? `<p class="muted" style="font-size:14px">Nada destacado este mes.</p>` : ""}
+      <div class="label" style="margin-top:12px">Tests físicos</div>${chartTests(r)}${tests}
+      <div class="label" style="margin-top:12px">${self ? "Lo que va bien y lo que puedes mejorar" : "Lo que va bien y a vigilar"}</div>
+      ${r.good.map((g) => `<div class="rp-ok">✓ ${g}</div>`).join("")}${r.alerts.map((x) => `<div class="rp-alert">${self ? "→" : "⚠"} ${x}</div>`).join("")}${!r.good.length && !r.alerts.length ? `<p class="muted" style="font-size:14px">Nada destacado este mes.</p>` : ""}
+      ${!self && !solo ? `<button class="btn ghost sm no-print" style="margin-top:12px" data-report-one="${esc(a.id)}">Ver solo el de ${esc(a.name.split(" ")[0])} (para enviárselo)</button>` : ""}
     </div>`;
-  };
+}
+const monthTitle = (today) => { const m = new Date(today + "T12:00:00").toLocaleDateString("es-ES", { month: "long", year: "numeric" }); return m.charAt(0).toUpperCase() + m.slice(1); };
+// Resumen de UN atleta: lo abre el entrenador desde su ficha o el propio atleta en Mi progreso
+async function renderReportOne(a, self) {
+  $("#app").innerHTML = `<p class="muted" style="margin-top:24px">Preparando el resumen…</p>`;
+  let rows;
+  try { rows = reportRows([a], await reportData([a]), self); } catch (e) { $("#app").innerHTML = `<button class="back" ${self ? `data-myreport="0"` : `data-report-one="0"`}>← Volver</button><div class="empty">${esc(e.message)}</div>`; return; }
+  const today = todayISO(), since = addDays(today, -30);
+  $("#app").innerHTML = `<div id="report">
+    <button class="back no-print" ${self ? `data-myreport="0"` : `data-report-one="0"`}>← Volver</button>
+    <div class="row" style="justify-content:space-between;gap:10px;margin-top:6px"><h2 style="margin:0">${self ? "Mi resumen del mes" : "Resumen del mes"}</h2><button class="btn sm no-print" data-report-print="1">Guardar en PDF</button></div>
+    <p class="muted" style="margin:4px 0 0;font-size:14px">${esc(monthTitle(today))} · últimos 30 días (${fmtDate(since)} – ${fmtDate(today)})</p>
+    ${reportCard(rows[0], self, true)}
+    ${self ? "" : `<p class="muted no-print" style="font-size:13px;margin-top:10px">Para enviárselo: pulsa Guardar en PDF, luego Compartir y elige WhatsApp. ${esc(a.name.split(" ")[0])} también lo ve en su app, en Mi progreso.</p>`}
+  </div>`;
+}
+let reportOne = null, myReport = false, reportFromDetail = false;
+async function renderReport() {
+  if (reportOne) { const a = athletes.find((x) => x.id === reportOne); if (a) return renderReportOne(a, false); reportOne = null; }
+  $("#app").innerHTML = `<p class="muted" style="margin-top:24px">Preparando el resumen…</p>`;
+  const today = todayISO(), since = addDays(today, -30);
+  const all = athletes.filter((a) => !a.is_admin);
+  const list = all.filter((a) => { const st = startOf(a); return st && daysBetween(st, today) >= 30; });
+  let rows;
+  try { rows = reportRows(list, await reportData(list), false); } catch (e) { $("#app").innerHTML = `<button class="back" data-report="0">← Volver a atletas</button><div class="empty">${esc(e.message)}</div>`; return; }
+  if (tab !== "atletas" || !reportOn) return;
+  const k = rows.filter((r) => r.adh != null), avgAdh = k.length ? k.reduce((t, r) => t + r.adh, 0) / k.length : null;
+  const mes = monthTitle(today);
+  const card = (r) => reportCard(r, false, false);
   $("#app").innerHTML = `<div id="report">
     <button class="back no-print" data-report="0">← Volver a atletas</button>
     <div class="row" style="justify-content:space-between;gap:10px;margin-top:6px"><h2 style="margin:0">Resumen mensual</h2><button class="btn sm no-print" data-report-print="1">Guardar en PDF</button></div>
-    <p class="muted" style="margin:4px 0 0;font-size:14px">${esc(mes.charAt(0).toUpperCase() + mes.slice(1))} · últimos 30 días (${fmtDate(since)} – ${fmtDate(today)}) · atletas que llevan más de un mes.</p>
+    <p class="muted" style="margin:4px 0 0;font-size:14px">${esc(mes)} · últimos 30 días (${fmtDate(since)} – ${fmtDate(today)}) · atletas que llevan más de un mes.</p>
     ${!rows.length ? `<div class="empty" style="margin-top:16px"><b>Todavía ningún atleta lleva más de un mes.</b><br>El resumen aparecerá cuando cumplan 30 días desde que empezaron.</div>` : `
     <div class="panel" style="margin-top:14px"><h3>Visión general</h3>
       <div class="rp-kpis">
@@ -2531,4 +2571,67 @@ async function renderReport() {
     </div>
     ${rows.map(card).join("")}`}
   </div>`;
+}
+
+// ---- Gráficos del resumen (SVG propio, sin librerías) ----
+const CH = { pink: "#E0156F", blue: "#2E6BD9", green: "#0F7A5A" };
+const chartBox = (title, svg, legend = "") => `<div style="margin-top:12px"><div class="label">${title}</div>${legend}<div style="margin-top:6px">${svg}</div></div>`;
+const fmtN = (v, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toLocaleString("es-ES");
+// Sesiones hechas en cada semana del plan, sobre las que tocaban
+function chartWeeks(r) {
+  if (!r.wk?.length) return "";
+  const W = 360, H = 150, L = 26, B = 22, T = 14, max = Math.max(1, ...r.wk.map((x) => x.plan));
+  const bw = (W - L - 8) / 8, y = (v) => H - B - ((H - B - T) * v) / max;
+  const bars = r.wk.map((x, i) => {
+    const xx = L + i * bw + 5, w = bw - 10, cur = x.w === r.week;
+    return `<g><title>Semana ${wkLabel(x.w)}: ${x.done} de ${x.plan} sesiones</title>
+      <rect x="${xx}" y="${y(x.plan)}" width="${w}" height="${Math.max(0, H - B - y(x.plan))}" rx="4" fill="var(--line)"></rect>
+      ${x.done ? `<rect x="${xx}" y="${y(x.done)}" width="${w}" height="${Math.max(0, H - B - y(x.done))}" rx="4" fill="${CH.pink}"></rect>` : ""}
+      <text x="${xx + w / 2}" y="${H - 7}" text-anchor="middle" font-size="10" fill="currentColor" ${cur ? 'font-weight="800"' : 'opacity=".7"'}>${wkLabel(x.w)}</text>
+      ${x.plan ? `<text x="${xx + w / 2}" y="${y(x.plan) - 3}" text-anchor="middle" font-size="9" fill="currentColor" opacity=".75">${x.done}/${x.plan}</text>` : ""}</g>`;
+  }).join("");
+  const svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Sesiones hechas por semana del plan" style="display:block;max-width:560px;color:var(--fg)">
+    <line x1="${L}" x2="${W - 4}" y1="${H - B}" y2="${H - B}" stroke="var(--line)"></line>${bars}</svg>`;
+  return chartBox("Sesiones hechas por semana del plan", svg, `<div class="muted" style="font-size:12px;margin-top:2px"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${CH.pink};vertical-align:-1px"></span> hechas &nbsp; <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--line);vertical-align:-1px"></span> las que tocaban</div>`);
+}
+// Evolución del peso en los ejercicios más registrados (últimos 90 días)
+function chartLoads(r) {
+  const since = addDays(todayISO(), -90), rows = (r.la || []).filter((x) => x.day >= since);
+  const by = {}; rows.forEach((x) => { const k = String(x.exercise || "").trim().toLowerCase(); if (k) (by[k] = by[k] || { name: x.exercise, pts: [] }).pts.push({ d: x.day, v: +x.kg }); });
+  const ex = Object.values(by).filter((e) => e.pts.length >= 2).sort((a, b) => b.pts.length - a.pts.length).slice(0, 3);
+  if (!ex.length) return "";
+  const cols = [CH.pink, CH.blue, CH.green], W = 360, H = 170, L = 34, Rm = 12, T = 12, B = 22;
+  const all = ex.flatMap((e) => e.pts), t = (d) => new Date(d + "T12:00:00").getTime();
+  const t0 = Math.min(...all.map((p) => t(p.d))), t1 = Math.max(...all.map((p) => t(p.d))) || t0 + 1;
+  let lo = Math.min(...all.map((p) => p.v)), hi = Math.max(...all.map((p) => p.v)); const pad = Math.max(2, (hi - lo) * 0.15); lo = Math.max(0, lo - pad); hi += pad;
+  const X = (d) => L + ((W - L - Rm) * (t(d) - t0)) / Math.max(1, t1 - t0), Y = (v) => H - B - ((H - B - T) * (v - lo)) / (hi - lo);
+  const ticks = [lo, (lo + hi) / 2, hi].map((v) => `<line x1="${L}" x2="${W - Rm}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" stroke-dasharray="2 3"></line><text x="${L - 4}" y="${Y(v) + 3}" text-anchor="end" font-size="9" fill="currentColor" opacity=".7">${Math.round(v)}</text>`).join("");
+  const lines = ex.map((e, i) => {
+    const pts = e.pts.sort((a, b) => (a.d < b.d ? -1 : 1));
+    return `<polyline points="${pts.map((p) => `${X(p.d).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ")}" fill="none" stroke="${cols[i]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>` +
+      pts.map((p) => `<circle cx="${X(p.d).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="4" fill="${cols[i]}" stroke="var(--surface,#fff)" stroke-width="2"><title>${esc(e.name)} · ${fmtDate(p.d)}: ${fmtN(p.v)} kg</title></circle>`).join("");
+  }).join("");
+  const d0 = new Date(t0), d1 = new Date(t1), f = (d) => `${d.getDate()}/${d.getMonth() + 1}`;
+  const svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Evolución del peso en los ejercicios" style="display:block;max-width:560px;color:var(--fg)">${ticks}${lines}
+    <text x="${L}" y="${H - 6}" font-size="9" fill="currentColor" opacity=".7">${f(d0)}</text><text x="${W - Rm}" y="${H - 6}" text-anchor="end" font-size="9" fill="currentColor" opacity=".7">${f(d1)}</text>
+    <text x="4" y="${T}" font-size="9" fill="currentColor" opacity=".7">kg</text></svg>`;
+  const legend = `<div style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;margin-top:2px">${ex.map((e, i) => { const p = e.pts, d = p[p.length - 1].v - p[0].v; return `<span><span style="display:inline-block;width:14px;height:3px;border-radius:2px;background:${cols[i]};vertical-align:3px"></span> ${esc(e.name)} <b>${fmtN(p[p.length - 1].v)} kg</b>${d ? ` (${d > 0 ? "+" : ""}${fmtN(d)})` : ""}</span>`; }).join("")}</div>`;
+  return chartBox("Evolución de cargas (últimos 3 meses)", svg, legend);
+}
+// Tests: una mini gráfica por prueba
+function chartTests(r) {
+  const ta = (r.ta || []).slice(-8); if (ta.length < 2) return "";
+  const mets = [["jump", "Salto", "cm", true], ["sprint", "Sprint", "s", false], ["agility", "Agilidad", "s", false], ["weight", "Peso", "kg", null]];
+  const mini = mets.map(([k, lbl, u, up]) => {
+    const pts = ta.filter((x) => x[k] != null).map((x) => ({ d: x.day, v: +x[k] })); if (pts.length < 2) return "";
+    const W = 160, H = 70, P = 8, lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v)), rg = hi - lo || 1;
+    const X = (i) => P + ((W - 2 * P) * i) / (pts.length - 1), Y = (v) => H - P - ((H - 2 * P - 10) * (v - lo)) / rg;
+    const d = pts[pts.length - 1].v - pts[0].v, better = up == null ? null : (d > 0) === up;
+    const col = d === 0 || better == null ? "var(--fg)" : better ? CH.green : "var(--danger)";
+    return `<div class="rp-k" style="padding:8px"><div class="label">${lbl}</div><b style="font-size:17px">${fmtN(pts[pts.length - 1].v, 2)} ${u}</b> <small style="color:${col};font-weight:700">${d ? `${d > 0 ? "+" : ""}${fmtN(d, 2)}` : "="}</small>
+      <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${lbl}: de ${fmtN(pts[0].v, 2)} a ${fmtN(pts[pts.length - 1].v, 2)} ${u}" style="display:block;margin-top:4px;color:var(--fg)">
+      <polyline points="${pts.map((p, i) => `${X(i).toFixed(1)},${Y(p.v).toFixed(1)}`).join(" ")}" fill="none" stroke="${CH.pink}" stroke-width="2" stroke-linejoin="round"></polyline>
+      ${pts.map((p, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="3.5" fill="${CH.pink}" stroke="var(--surface,#fff)" stroke-width="1.5"><title>${fmtDate(p.d)}: ${fmtN(p.v, 2)} ${u}</title></circle>`).join("")}</svg></div>`;
+  }).join("");
+  return mini ? `<div class="rp-kpis" style="margin-top:6px">${mini}</div>` : "";
 }
