@@ -1343,7 +1343,7 @@ function renderPlanCore() {
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
       ${!addonRender && !d.isRun && !(me.is_admin && !other) ? loadBoxHTML(ldList, who, k, other) : ""}
       <div class="note">${esc(d.note)}</div>
-      <div class="done-row">${addonRender || d.isRun ? `<span class="pill">🏃 Sesión de carrera</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
+      <div class="done-row">${addonRender ? `<span class="pill">🏃 Sesión de carrera</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
   }).join("");
   const lastA = me.is_admin && !other ? lastViewed : null;
   const progPick = me.is_admin && !other ? `<div class="chips" style="margin-top:10px">${Object.entries(PROGRAMS).map(([id, n]) => `<button class="chip" data-plan-prog="${id}" aria-pressed="${+id === planProg}">${esc(n)}</button>`).join("")}</div>${lastA ? `<button class="btn ghost sm" style="margin-top:10px" data-plan-ath="${esc(lastA.id)}">Ver el plan de ${esc(lastA.name)}</button>` : ""}` : "";
@@ -2092,7 +2092,9 @@ document.addEventListener("click", async (e) => {
     if (t.dataset.alldays) { showAllDays = !showAllDays; return renderPlan(); }
     if (t.dataset.done) {
       const [w, d] = t.dataset.done.split("|"); t.disabled = true;
-      const on = await rpc("toggle_session", { p_week: +w, p_day: d });
+      let on;
+      try { on = await rpc("toggle_session", { p_week: +w, p_day: d }); }
+      catch (err) { t.disabled = false; toast(err.message || "No se ha podido marcar la sesión"); return; }
       if (on) done[`${w}-${d}`] = true; else delete done[`${w}-${d}`];
       renderProgress(); return renderPlan();
     }
