@@ -37,13 +37,16 @@ function normPhone(v) {
 const emailOf = (phone) => `${phone}@${EMAIL_DOMAIN}`;
 const passwordOf = (phone, pin) => `zb-${pin}-${phone}`;
 
-// Enlaces de vídeo: solo YouTube; lo demás se convierte en una búsqueda
+// Enlaces de vídeo: el que haya pegado el entrenador para ese ejercicio; si no, YouTube o una búsqueda
+const VID_OK = /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|vimeo\.com|drive\.google\.com)\//i;
+const VIDS = {}; let vidsState = 0;   // 0 sin cargar · 1 cargando · 2 cargados
 function videoUrl(q) {
   q = String(q || "");
+  if (VIDS[q] && VID_OK.test(VIDS[q])) return VIDS[q];
   if (/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(q)) return q;
   return "https://www.youtube.com/results?search_query=" + encodeURIComponent(q);
 }
-const vid = (q) => `<a class="vid" href="${esc(videoUrl(q))}" target="_blank" rel="noopener noreferrer">▶ Ver vídeo</a>`;
+const vid = (q) => `<a class="vid" data-q="${esc(String(q || ""))}" href="${esc(videoUrl(q))}" target="_blank" rel="noopener noreferrer">▶ Ver vídeo${VIDS[String(q || "")] && me?.is_admin ? " ★" : ""}</a>${me?.is_admin ? `<button type="button" class="vid-edit" data-vedit="${esc(String(q || ""))}" aria-label="Poner mi vídeo para este ejercicio">✏️ Mi vídeo</button>` : ""}`;
 
 // ---------- Estado ----------
 let sb = null;
@@ -1239,7 +1242,14 @@ function runDays(n, who0, mainP, mainProg) {
 }
 // "Mi plan" con pestañas: plan principal y carrera extra
 const addonTried = new Set();
+function loadVids() {
+  if (vidsState) return; vidsState = 1;
+  q(sb.from("video_links").select("q,url").limit(2000))
+    .then((r) => { (r || []).forEach((x) => (VIDS[x.q] = x.url)); vidsState = 2; if (Object.keys(VIDS).length && tab === "plan") renderPlan(); })
+    .catch(() => { vidsState = 2; });
+}
 function renderPlan() {
+  loadVids();
   const who0 = me?.is_admin && viewAs ? viewAs : me, ad = addonOf(who0);
   const bar = ad ? `<div class="chips" style="margin-top:18px"><button class="chip" data-addon="0" aria-pressed="${!addonView}">${esc(progName(who0.program_id))}</button><button class="chip" data-addon="1" aria-pressed="${addonView}">🏃 ${esc(progName(ad.prog))}</button></div>` : "";
   if (ad && !ADDON_P[ad.prog] && !addonTried.has(ad.prog)) { addonTried.add(ad.prog); loadProgram(ad.prog).then((d) => { if (d) { ADDON_P[ad.prog] = d; if (tab === "plan") renderPlan(); } }); }
@@ -2687,4 +2697,45 @@ document.addEventListener("click", async (e) => {
     toast(ups ? `Cargas guardadas · ¡${ups} récord${ups > 1 ? "s" : ""}! 💪` : "Cargas guardadas");
     renderPlan();
   } catch (err) { toast(err.message || "No se han podido guardar"); t.disabled = false; }
+});
+
+// =====================================================================
+//  VÍDEO PROPIO (solo el entrenador): pegar el enlace de un vídeo para un ejercicio
+// =====================================================================
+(() => { const st = document.createElement("style"); st.textContent = `
+.vid-edit{margin-left:8px;border:1px dashed var(--line);background:transparent;color:var(--fg);border-radius:999px;padding:6px 10px;font:700 12px var(--body);cursor:pointer;vertical-align:middle}
+.ve-back{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.45)}
+.ve-sheet{position:fixed;left:0;right:0;bottom:0;z-index:81;background:var(--surface,#fff);color:var(--fg);border-radius:20px 20px 0 0;padding:16px max(16px,env(safe-area-inset-left)) calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.25)}
+.ve-sheet input{width:100%;box-sizing:border-box;font-size:16px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--fg)}`;
+  document.head.appendChild(st); })();
+const veRoot = document.createElement("div"); document.body.appendChild(veRoot);
+function veClose() { veRoot.innerHTML = ""; }
+function veApply(qq) { document.querySelectorAll("a.vid").forEach((a) => { if (a.dataset.q === qq) { a.href = videoUrl(qq); a.textContent = "▶ Ver vídeo" + (VIDS[qq] ? " ★" : ""); } }); }
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-vedit],[data-vesave],[data-vedel],[data-veclose]"); if (!b || !me?.is_admin) return;
+  if (b.dataset.vedit != null) {
+    const qq = b.dataset.vedit;
+    veRoot.innerHTML = `<div class="ve-back" data-veclose="1"></div><div class="ve-sheet" role="dialog" aria-modal="true" aria-label="Mi vídeo para este ejercicio">
+      <h3 style="margin:0">Tu vídeo para este ejercicio</h3>
+      <p class="muted" style="font-size:13px;margin:6px 0 10px">Ejercicio: <b>${esc(qq)}</b>. Pega el enlace (YouTube, Instagram, TikTok, Vimeo o Google Drive). Lo verán todos tus atletas en este ejercicio.</p>
+      <label class="label" for="ve-url">Enlace del vídeo</label>
+      <input id="ve-url" type="url" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(VIDS[qq] || "")}">
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-vesave="${esc(qq)}">Guardar</button>${VIDS[qq] ? `<button class="btn ghost" data-vedel="${esc(qq)}">Quitar mi vídeo</button>` : ""}<button class="btn ghost" data-veclose="1">Cancelar</button></div>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">Si lo quitas, vuelve a salir el vídeo automático.</p></div>`;
+    setTimeout(() => $("#ve-url")?.focus(), 50); return;
+  }
+  if (b.dataset.veclose) return veClose();
+  const qq = b.dataset.vesave ?? b.dataset.vedel; b.disabled = true;
+  try {
+    if (b.dataset.vesave != null) {
+      const url = String($("#ve-url").value || "").trim();
+      if (!VID_OK.test(url) || url.length > 500) { toast("Pega un enlace de YouTube, Instagram, TikTok, Vimeo o Google Drive que empiece por https://"); b.disabled = false; return; }
+      await q(sb.from("video_links").upsert({ q: qq, url, updated_at: new Date().toISOString() }));
+      VIDS[qq] = url; toast("Vídeo guardado");
+    } else {
+      await q(sb.from("video_links").delete().eq("q", qq));
+      delete VIDS[qq]; toast("Vuelve el vídeo automático");
+    }
+    veApply(qq); veClose();
+  } catch (err) { toast(err.message || "No se ha podido guardar"); b.disabled = false; }
 });
