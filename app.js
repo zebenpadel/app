@@ -152,15 +152,16 @@ function sessionsFor(prog, a, w) {
   if (w === "all") return out;
   const fis = TD || daysOf(a?.week_plan?.fis);
   if (fis.length && fis.length >= out.length) out = out.map((d, i) => ({ ...d, when: DOW[fis[i]], fisDay: fis[i], hora: String(a.week_plan?.fis?.[fis[i]] || "") }));
-  if ((+(a?.program_id || planProg) || 1) === 1 && a?.week_plan?.pad) out = matchAware(out, a.week_plan.pad, +w || 1);
+  if ((+(a?.program_id || planProg) || 1) === 1 && a?.week_plan?.pad) out = matchAware(out, a.week_plan.pad, +w || 1, a.schedule || null);
   return out;
 }
 // Pádel: si hay partido intenso, recoloca las sesiones de la semana (en los mismos días que entrena)
 // para que la explosividad y la fuerza no caigan el mismo día del partido ni el día antes.
-function matchAware(list, pad, w) {
+function matchAware(list, pad, w, sched) {
   const hard = Object.keys(pad).filter((i) => pad[i]?.t === "intenso").map(Number);
   if (!hard.length || list.length < 1) return list;
-  const days = list.map((d) => dowDefault(d)); if (days.some((x) => x < 0)) return list;
+  // los días reales de cada sesión (también si el entrenador los fijó a mano)
+  const days = list.map((d) => dowOf(d, sched)); if (days.some((x) => x < 0)) return list;
   const load = (k) => (k === "explo" ? 3 : k === "fuerza" ? 2 : k === "agil" ? (w % 2 === 0 ? 3 : 1) : 1);
   const risk = (day) => (hard.includes(day) ? 2 : hard.includes((day + 1) % 7) ? 1.5 : 0);
   const n = list.length; let best = list.map((_, i) => i), bestC = Infinity;
@@ -172,7 +173,7 @@ function matchAware(list, pad, w) {
   return best.map((j, i) => {
     const slot = list[i], d = list[j], day = days[i];
     const warn = risk(day) > 0 && load(d.key) >= 2 ? (hard.includes(day) ? "hoy" : "mañana") : "";
-    return { ...d, schedKey: slot.schedKey, when: DOW[day], fisDay: slot.fisDay, hora: slot.hora, moved: j !== i, matchWarn: warn };
+    return { ...d, schedKey: slot.schedKey, when: DOW[day], fixDay: day, fisDay: slot.fisDay, hora: slot.hora, moved: j !== i, matchWarn: warn };
   });
 }
 function sessionsBase(prog, a, w) {
@@ -198,7 +199,7 @@ function autoFreq(prog, a) {
   return ks.filter((k) => k <= w).pop() || null;
 }
 const dowDefault = (d) => { const w = plain(d.when); for (let i = 0; i < 7; i++) if (w.includes(plain(DOW[i]))) return i; return -1; };
-const dowOf = (d, sched) => { const v = (sched === undefined ? me?.schedule : sched)?.[d.schedKey || d.key]; return Number.isInteger(v) && v >= 0 && v <= 6 ? v : dowDefault(d); };
+const dowOf = (d, sched) => { if (Number.isInteger(d.fixDay)) return d.fixDay; const v = (sched === undefined ? me?.schedule : sched)?.[d.schedKey || d.key]; return Number.isInteger(v) && v >= 0 && v <= 6 ? v : dowDefault(d); };
 const dowOfS = dowOf;
 let myLoads = [], myTests = [];
 let athletes = [], openId = null, detail = null;
