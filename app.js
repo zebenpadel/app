@@ -1324,6 +1324,7 @@ function renderPlanCore() {
       }
     } else if (planProg === 1 && d.key === "agil") d = week % 2 === 0 ? plioDay(d, week, level, p) : agilDay(d, week);
     if (planProg === 2) d = hyroxDay(d, week, level, p, Math.max(0, SD.findIndex((x) => x.key === d.key)));
+    if (((planProg === 6 || planProg === 7) && d.key === "agil") || (d.isRun && d.key === "run_agil")) d = runTestDay(d, week, level, d.isRun ? (addonOf(who)?.prog === 7 ? 10 : 5) : planProg === 7 ? 10 : 5);
     const doseParts = String(d.doseOv || P.dose[d.key][level][p]).split("|");
     const doseAt = (i) => personalDose(pz, doseParts[Math.min(i, doseParts.length - 1)]);
     const k = `${week}-${d.key}`; const isDone = !!D[k]; const ldList = [];
@@ -1364,6 +1365,7 @@ function renderPlanCore() {
       ${P.warm?.length ? `<div class="sec">${esc(WS[0])}</div>${P.warm.map(row).join("")}` : ""}${P.ankle?.length ? `<div class="sec">${esc(WS[1])}</div>${P.ankle.map(row).join("")}` : ""}${P.mov?.length ? `<div class="sec">${esc(WS[2])}</div>${P.mov.map(row).join("")}` : ""}
       <div class="note">${esc(P.warmNote || "Rueda despacio (unos 2–3 cm por segundo) y para 10–20 s en los puntos cargados. Evita rodar sobre articulaciones y zona lumbar. Un tobillo con buena dorsiflexión frena mejor en las salidas laterales y protege rodilla y tendón de Aquiles. Deja al menos 48 h entre la sesión de explosividad y un partido de competición.")}</div>
     </div>
+    ${runGoalHTML(who, week, level)}
     <h2>${showAllDays || !planned ? "Sesiones" : "Tu sesión"}</h2>${days}` : ""}${hasComp() ? `<div class="banner" style="margin-top:18px">¿Semana de partidos o día de competición? Lo tienes en la pestaña <button class="linkbtn" data-tab="competicion">Competición</button>.</div>` : ""}
     <h2>${planProg === 1 ? "Tu nivel" : "Tu experiencia"}</h2>
     <div class="phase"><b>${esc(planProg === 1 ? LV[level] : LEVEL_TEXT[LV[level]] || LV[level])}</b><div class="muted" style="font-size:14px">${me.is_admin ? "Como entrenador puedes cambiarlo en Perfil para ver otros niveles." : "Si crees que no es el tuyo, cámbialo en Perfil o coméntalo con Zeben."}</div></div>`;
@@ -2752,3 +2754,32 @@ document.addEventListener("click", async (e) => {
     veApply(qq); veClose();
   } catch (err) { toast(err.message || "No se ha podido guardar"); b.disabled = false; }
 });
+
+// =====================================================================
+//  CARRERA: cuándo se corren los 5 / 10 km
+//  Semana 4A: prueba de control · Semana 4B (la 8): la distancia completa. Van en el día de la tirada larga.
+// =====================================================================
+function runTestKm(km, week, level) {
+  if (week === 8) return km;
+  return km === 10 ? (level === 0 ? 5 : 6) : (level === 0 ? 3 : 5);
+}
+function runTestDay(d, week, level, km) {
+  if (week !== 4 && week !== 8) return d;
+  const dist = runTestKm(km, week, level), fin = week === 8;
+  const ex = [
+    ["Calentamiento: trote suave", "Muy cómodo, para entrar en calor.", "", "calentamiento carrera trote suave"],
+    ["Técnica y 2 progresivos", "Skipping, talones al glúteo y 2 progresivos de 80 m.", "", "técnica de carrera ejercicios"],
+    [fin ? `¡Tus ${km} km!` : `Prueba de control: ${dist} km`, fin ? `Corre los ${km} km seguidos. Empieza tranquilo, mantén el ritmo y aprieta en el último kilómetro. Apunta tu tiempo.` : `Corre ${dist} km seguidos a un ritmo cómodo pero exigente. Apunta tu tiempo: así vemos cómo vas y ajustamos los ritmos.`, "", "cómo correr 5 km ritmo"],
+    ["Vuelta a la calma: trote y estiramientos", "Trote muy suave y estira gemelos y cuádriceps.", "", "estiramientos después de correr"],
+  ];
+  return { ...d, title: fin ? `Día de los ${km} km` : `Prueba de ${dist} km`, plio: true, swapKey: "runtest" + week,
+    ex: { A: ex, B: ex, C: ex }, doseOv: `10 min|2 × 20 m|${dist} km|8 min`, restOv: "Sin pausas: corre seguido",
+    note: fin ? `Hoy es el día: corre tus ${km} km. Duerme bien la noche antes, come ligero 2–3 h antes y bebe agua. Cuando termines, apunta tu tiempo y díselo a tu entrenador.` : "Prueba de mitad del plan: no hace falta ir al máximo. Apunta el tiempo; en la semana 4B correrás la distancia completa." };
+}
+function runGoalHTML(who, week, lv) {
+  const km = planProg === 6 ? 5 : planProg === 7 ? 10 : (addonOf(who) ? (addonOf(who).prog === 7 ? 10 : 5) : 0);
+  if (!km) return "";
+  const ctl = runTestKm(km, 4, lv);
+  const now = week === 8 ? `<b>¡Esta semana corres tus ${km} km!</b> ` : week === 4 ? `<b>Esta semana tienes la prueba de ${ctl} km.</b> ` : "";
+  return `<div class="banner" style="margin-top:18px;border-left:4px solid var(--ball)">🏁 ${now}<b>Cuándo corres los ${km} km:</b> prueba de control de ${ctl} km en la <b>semana 4A</b> y los <b>${km} km completos en la semana 4B</b> (la última del plan). Las dos van el día de la tirada larga. Hasta entonces, las series, la tirada larga y la fuerza te preparan para llegar.</div>`;
+}
