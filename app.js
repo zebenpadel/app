@@ -1223,9 +1223,9 @@ let curWho = null, curOther = false;
 // Cambio elegido por el atleta en una fila de isometría o activación
 function swapRow(e, tag) {
   const ms = mySwapOf(curWho, e[0]);
-  return ms ? { e: [ms.n, ms.c || "", e[2], ms.n], tag: `Cambiado por ${curOther ? "el atleta" : "ti"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
+  return ms ? { e: [ms.n, ms.c || "", e[2], ms.n], tag: `Cambiado por ${curOther ? "ti" : "tu entrenador"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
 }
-const swapCell = (orig, ms) => (curWho && !(me.is_admin && !curOther) ? swapBtn(orig, ms) : "");
+const swapCell = (orig, ms) => (curWho && me.is_admin && curOther ? swapBtn(orig, ms) : "");   // solo el entrenador, en el plan de un atleta
 function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const set = prog === 5 ? ISO.pp : [3].includes(prog) ? ISO.home : ISO.gym;
   const pick = (pool, k) => pool[(w * 2 + sessIdx * 3 + k) % pool.length];
@@ -1349,9 +1349,9 @@ function renderPlanCore() {
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
       ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }) => { const [main, extra] = doseAt(i);
         const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, e1[0]) : null;
-        const e = ms ? [ms.n, ms.c || "", e1[2], ms.n] : e1, tag = ms ? `Cambiado por ${other ? "el atleta" : "ti"} · antes: ${e1[0]}` : t1;
+        const e = ms ? [ms.n, ms.c || "", e1[2], ms.n] : e1, tag = ms ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main)) ldList.push([e[0], main]); return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && !(me.is_admin && !other) ? swapBtn(e1[0], !!ms) : ""}</div>`; }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main)) ldList.push([e[0], main]); return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? swapBtn(e1[0], !!ms) : ""}</div>`; }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
