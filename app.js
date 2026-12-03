@@ -1340,9 +1340,11 @@ function renderPlanCore() {
       ${d.matchWarn ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--danger)"><b>Partido intenso ${d.matchWarn}.</b> Haz esta sesión suave: quita 1 serie a cada ejercicio y no llegues al fallo.</div>` : d.moved ? `<div class="banner" style="margin:10px 16px 0">Sesión cambiada de día para que llegues fresco a tu partido intenso.</div>` : ""}
       ${planProg === 1 ? isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key), true) : ""}
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
-      ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e, tag, i }) => { const [main, extra] = doseAt(i);
+      ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }) => { const [main, extra] = doseAt(i);
+        const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, e1[0]) : null;
+        const e = ms ? [ms.n, ms.c || "", e1[2], ms.n] : e1, tag = ms ? `Cambiado por ${other ? "el atleta" : "ti"} · antes: ${e1[0]}` : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main)) ldList.push([e[0], main]); return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}</div>`; }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main)) ldList.push([e[0], main]); return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && !(me.is_admin && !other) ? swapBtn(e1[0], !!ms) : ""}</div>`; }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
@@ -2790,3 +2792,41 @@ function runGoalHTML(who, week, lv) {
   const now = week === 8 ? `<b>¡Esta semana corres tus ${km} km!</b> ` : week === 4 ? `<b>Esta semana tienes la prueba de ${ctl} km.</b> ` : "";
   return `<div class="banner" style="margin-top:18px;border-left:4px solid var(--ball)">🏁 ${now}<b>Cuándo corres los ${km} km:</b> prueba de control de ${ctl} km en la <b>semana 4A</b> y los <b>${km} km completos en la semana 4B</b> (la última del plan). Las dos van el día de la tirada larga. Hasta entonces, las series, la tirada larga y la fuerza te preparan para llegar.</div>`;
 }
+
+// =====================================================================
+//  CAMBIAR EJERCICIO (el atleta, desde su plan): otras opciones que trabajan lo mismo
+// =====================================================================
+const swapKeyOf = (name) => plain(name).slice(0, 80);
+function mySwapOf(who, name) { const m = who?.my_swaps; return m && m[swapKeyOf(name)] || null; }
+function swapOptions(name) {
+  const f = famOf(name, planProg); if (!f) return [];
+  return f.pool.filter((x) => plain(x.n) !== plain(name) && !(planProg === 5 && x.no5) && !(planProg === 1 && /salto.*cajon/.test(plain(x.n)))).slice(0, 8);
+}
+function swapBtn(orig, swapped) {
+  if (!swapped && !swapOptions(orig).length) return "";
+  return `<button type="button" class="vid-edit" data-swapex="${esc(orig)}" aria-label="Cambiar este ejercicio por otro">⇄ ${swapped ? "Cambiado" : "Cambiar"}</button>`;
+}
+const swRoot = document.createElement("div"); document.body.appendChild(swRoot);
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-swapex],[data-swpick],[data-swreset],[data-swclose]"); if (!b) return;
+  const who = me.is_admin && viewAs && tab === "plan" ? viewAs : me;
+  if (b.dataset.swclose) { swRoot.innerHTML = ""; return; }
+  if (b.dataset.swapex != null) {
+    const orig = b.dataset.swapex, cur = mySwapOf(who, orig), opts = swapOptions(orig);
+    swRoot.innerHTML = `<div class="ve-back" data-swclose="1"></div><div class="ve-sheet" role="dialog" aria-modal="true" aria-label="Cambiar ejercicio" style="max-height:85vh;overflow:auto">
+      <h3 style="margin:0">Cambiar ejercicio</h3>
+      <p class="muted" style="font-size:13px;margin:6px 0 10px">En el plan: <b>${esc(orig)}</b>. Elige otro que trabaja lo mismo (por ejemplo, si no tienes la máquina o te molesta). Se cambia en todas las semanas.</p>
+      <div style="display:grid;gap:8px">${opts.map((o) => `<button class="btn ghost" style="text-align:left;white-space:normal;${cur && plain(cur.n) === plain(o.n) ? "border:2px solid var(--ball-deep)" : ""}" data-swpick="${esc(o.n)}" data-swc="${esc(o.c || "")}" data-orig="${esc(orig)}"><b>${esc(o.n)}</b><br><span class="muted" style="font-size:13px;font-weight:500">${esc(o.c || "")}</span></button>`).join("") || `<p class="muted">No hay alternativas para este ejercicio.</p>`}</div>
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">${cur ? `<button class="btn" data-swreset="${esc(orig)}">Volver al ejercicio original</button>` : ""}<button class="btn ghost" data-swclose="1">Cancelar</button></div></div>`;
+    return;
+  }
+  const orig = b.dataset.orig ?? b.dataset.swreset, m = { ...(who.my_swaps || {}) }, k = swapKeyOf(orig);
+  if (b.dataset.swpick != null) m[k] = { n: b.dataset.swpick.slice(0, 80), c: (b.dataset.swc || "").slice(0, 200) }; else delete m[k];
+  b.disabled = true;
+  try {
+    await rpc("save_my_swaps", { p_user: who.id, p_swaps: m });
+    who.my_swaps = m; if (who !== me && who.id === me.id) me.my_swaps = m;
+    const al = typeof athletes !== "undefined" && athletes.find((x) => x.id === who.id); if (al) al.my_swaps = m;
+    swRoot.innerHTML = ""; toast(b.dataset.swpick != null ? "Ejercicio cambiado" : "Vuelve el ejercicio original"); renderPlan();
+  } catch (err) { b.disabled = false; toast(err.message || "No se ha podido cambiar"); }
+});
