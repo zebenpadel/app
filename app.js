@@ -1225,8 +1225,8 @@ const ACTIV = [
 ];
 function activHTML(pz, w) {
   const a = ACTIV[(w * 2) % ACTIV.length], b = ACTIV[(w * 2 + 1) % ACTIV.length], used = new Set();
-  const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }, i) =>
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>${sideTag(e[0], [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3])}${swapCell(orig, ms)}</div>`).join("");
+  const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }, i) => exFin(orig,
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>${sideTag(e[0], [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3])}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">Activación explosiva · antes de la fuerza</div>${rows}` : "";
 }
 // Pádel: ¿juega ese día? (lo que marcó en su semana; si no, los días de pádel de su ficha)
@@ -1243,7 +1243,23 @@ function swapRow(e, tag) {
   const ms = mySwapOf(curWho, e[0]);
   return ms ? { e: [ms.n, ms.c || "", e[2], ms.n], tag: `Cambiado por ${curOther ? "ti" : "tu entrenador"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
 }
-const swapCell = (orig, ms) => (curWho && me.is_admin && curOther ? swapBtn(orig, ms) : "");   // solo el entrenador, en el plan de un atleta
+const swapCell = (orig, ms) => (curWho && me.is_admin && curOther ? coachTools(orig, ms) : "");
+// Quitar un ejercicio o dejarle una nota (solo el entrenador, para cada atleta). Se guarda junto a los cambios de ejercicio.
+const exGone = (o, who = curWho) => !!who?.my_swaps?.["~x:" + swapKeyOf(o)];
+const exNoteOf = (o, who = curWho) => { const v = who?.my_swaps?.["~n:" + swapKeyOf(o)]; return typeof v === "string" ? v : ""; };
+function coachTools(orig, ms) {
+  const gone = exGone(orig), note = exNoteOf(orig);
+  return `<div class="ex-tools">${gone ? "" : swapBtn(orig, ms)}${gone ? "" : `<button type="button" class="vid-edit" data-exnote="${esc(orig)}" aria-label="Nota para este ejercicio">📝 ${note ? "Editar nota" : "Nota"}</button>`}<button type="button" class="vid-edit" data-exdel="${esc(orig)}" aria-label="${gone ? "Volver a poner este ejercicio" : "Quitar este ejercicio"}">${gone ? "↺ Volver a ponerlo" : "🗑 Quitar"}</button></div>`;
+}
+function exFin(orig, html) {
+  const gone = exGone(orig), coach = me.is_admin && curOther;
+  if (gone && !coach) return "";
+  const note = exNoteOf(orig);
+  let h = html;
+  if (note && !gone) h = h.replace(/<\/div>$/, `<div class="ex-note">📝 <b>${coach ? "Tu nota" : "Nota de tu entrenador"}:</b> ${esc(note)}</div></div>`);
+  if (gone) h = h.replace('<div class="ex">', '<div class="ex gone"><span class="gone-tag">Quitado de su plan · no lo ve</span>');
+  return h;
+}   // solo el entrenador, en el plan de un atleta
 function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const set = prog === 5 ? ISO.pp : [3].includes(prog) ? ISO.home : ISO.gym;
   const pick = (pool, k) => pool[(w * 2 + sessIdx * 3 + k) % pool.length];
@@ -1251,8 +1267,8 @@ function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const list = [pick(set.low, 0), second];
   const dose = prep ? (phase === 3 ? "2 × 30 s" : "2–3 × 30–45 s") : (ISO_DOSE[phase] || ISO_DOSE[0])[prog === 5 ? 1 : 0];
   const used = new Set();
-  const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }) =>
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dose)}${sideTag(e[0], dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico")}${swapCell(orig, ms)}</div>`).join("");
+  const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }) => exFin(orig,
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dose)}${sideTag(e[0], dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico")}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">${prep ? "Isometría de preparación · sin llegar al fallo, 1–2 min y empiezas" : "Isometría · al final de la sesión"}</div>${rows}` : "";
 }
 function i18nToday() { const d = new Date(); return "Hoy es " + DOW[todayDow()].toLowerCase() + ", " + d.getDate() + " de " + ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][d.getMonth()]; }
@@ -1374,7 +1390,7 @@ function renderPlanCore() {
         const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, e1[0]) : null;
         const e = ms ? [ms.n, ms.c || "", e1[2], ms.n] : e1, tag = ms ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main)) ldList.push([e[0], main]); return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? swapBtn(e1[0], !!ms) : ""}</div>`; }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(e1[0])) ldList.push([e[0], main]); return exFin(e1[0], `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? coachTools(e1[0], !!ms) : ""}</div>`); }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
@@ -2817,6 +2833,10 @@ document.addEventListener("click", async (e) => {
 //  VÍDEO PROPIO (solo el entrenador): pegar el enlace de un vídeo para un ejercicio
 // =====================================================================
 (() => { const st = document.createElement("style"); st.textContent = `
+.ex-tools{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.ex-tools .vid-edit{margin-left:0}
+.ex-note{grid-column:1/-1;margin-top:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--pelota) 35%,var(--surface));border-left:4px solid var(--pelota);font-size:14px;color:var(--fg)}
+.ex.gone>*:not(.ex-tools):not(.gone-tag){opacity:.4}.ex.gone .n{text-decoration:line-through}
+.gone-tag{grid-column:1/-1;font:800 11px var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--danger)}
 .vid-edit{margin-left:8px;border:1px dashed var(--line);background:transparent;color:var(--fg);border-radius:999px;padding:6px 10px;font:700 12px var(--body);cursor:pointer;vertical-align:middle}
 .ve-back{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.45)}
 .ve-sheet{position:fixed;left:0;right:0;bottom:0;z-index:81;background:var(--surface,#fff);color:var(--fg);border-radius:20px 20px 0 0;padding:16px max(16px,env(safe-area-inset-left)) calc(18px + env(safe-area-inset-bottom));box-shadow:0 -8px 30px rgba(0,0,0,.25)}
@@ -2921,13 +2941,39 @@ document.addEventListener("click", async (e) => {
   }
   const orig = b.dataset.orig ?? b.dataset.swreset, m = { ...(who.my_swaps || {}) }, k = swapKeyOf(orig);
   if (b.dataset.swpick != null) m[k] = { n: b.dataset.swpick.slice(0, 80), c: (b.dataset.swc || "").slice(0, 200) }; else delete m[k];
-  b.disabled = true;
+  await saveSwaps(who, m, b, b.dataset.swpick != null ? "Ejercicio cambiado" : "Vuelve el ejercicio original");
+});
+async function saveSwaps(who, m, b, msg) {
+  if (b) b.disabled = true;
   try {
     await rpc("save_my_swaps", { p_user: who.id, p_swaps: m });
     who.my_swaps = m; if (who !== me && who.id === me.id) me.my_swaps = m;
     const al = typeof athletes !== "undefined" && athletes.find((x) => x.id === who.id); if (al) al.my_swaps = m;
-    swRoot.innerHTML = ""; toast(b.dataset.swpick != null ? "Ejercicio cambiado" : "Vuelve el ejercicio original"); renderPlan();
-  } catch (err) { b.disabled = false; toast(err.message || "No se ha podido cambiar"); }
+    swRoot.innerHTML = ""; toast(msg); renderPlan();
+  } catch (err) { if (b) b.disabled = false; toast(/Demasiados/.test(err.message || "") ? "Hay demasiadas notas o cambios para este atleta: borra alguno" : err.message || "No se ha podido guardar"); }
+}
+// Quitar / volver a poner un ejercicio y notas del entrenador
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-exdel],[data-exnote],[data-exnsave],[data-exnclear]"); if (!b || !me?.is_admin || !viewAs) return;
+  const who = viewAs, m = { ...(who.my_swaps || {}) };
+  if (b.dataset.exdel != null) {
+    const k = "~x:" + swapKeyOf(b.dataset.exdel), on = !m[k];
+    if (on) m[k] = 1; else delete m[k];
+    await saveSwaps(who, m, b, on ? `Quitado del plan de ${who.name.split(" ")[0]}` : "Vuelve a estar en su plan"); return;
+  }
+  if (b.dataset.exnote != null) {
+    const orig = b.dataset.exnote, cur = exNoteOf(orig, who);
+    swRoot.innerHTML = `<div class="ve-back" data-swclose="1"></div><div class="ve-sheet" role="dialog" aria-modal="true" aria-label="Nota del ejercicio">
+      <h3 style="margin:0">Nota para ${esc(who.name.split(" ")[0])}</h3>
+      <p class="muted" style="font-size:13px;margin:6px 0 10px"><b>${esc(orig)}</b>. La verá debajo del ejercicio, en todas las semanas.</p>
+      <textarea id="exn-t" maxlength="200" rows="4" style="width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:10px;font:500 16px var(--body);background:var(--surface);color:var(--fg)" placeholder="Ej.: baja más lento, 3 s en la bajada">${esc(cur)}</textarea>
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-exnsave="${esc(orig)}">Guardar nota</button>${cur ? `<button class="btn ghost" data-exnclear="${esc(orig)}">Borrar nota</button>` : ""}<button class="btn ghost" data-swclose="1">Cancelar</button></div></div>`;
+    setTimeout(() => document.getElementById("exn-t")?.focus(), 50); return;
+  }
+  const orig = b.dataset.exnsave ?? b.dataset.exnclear, k = "~n:" + swapKeyOf(orig);
+  const t = b.dataset.exnsave != null ? (document.getElementById("exn-t")?.value || "").trim().slice(0, 200) : "";
+  if (t) m[k] = t; else delete m[k];
+  await saveSwaps(who, m, b, t ? "Nota guardada" : "Nota borrada");
 });
 
 // =====================================================================
