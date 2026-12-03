@@ -1207,8 +1207,8 @@ const ACTIV = [
 ];
 function activHTML(pz, w) {
   const a = ACTIV[(w * 2) % ACTIV.length], b = ACTIV[(w * 2 + 1) % ACTIV.length], used = new Set();
-  const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map(({ e, tag }, i) =>
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small></span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3])}</div>`).join("");
+  const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }, i) =>
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small></span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3])}${swapCell(orig, ms)}</div>`).join("");
   return rows ? `<div class="sec">Activación explosiva · antes de la fuerza</div>${rows}` : "";
 }
 // Pádel: ¿juega ese día? (lo que marcó en su semana; si no, los días de pádel de su ficha)
@@ -1219,6 +1219,13 @@ function padelOn(who, day) {
 }
 // Día de fuerza sin partido: trote suave en zona 2 al terminar
 const z2HTML = () => `<div class="sec">Trote suave · zona 2</div><div class="ex"><span class="n">Trote suave en zona 2</span><span class="rx">15–20 min</span><span class="cue">Ritmo en el que puedes hablar con frases completas (60–70 % de tu frecuencia cardiaca máxima). Si te falta el aire, baja el ritmo o camina. Hoy no tienes partido.</span></div>`;
+let curWho = null, curOther = false;
+// Cambio elegido por el atleta en una fila de isometría o activación
+function swapRow(e, tag) {
+  const ms = mySwapOf(curWho, e[0]);
+  return ms ? { e: [ms.n, ms.c || "", e[2], ms.n], tag: `Cambiado por ${curOther ? "el atleta" : "ti"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
+}
+const swapCell = (orig, ms) => (curWho && !(me.is_admin && !curOther) ? swapBtn(orig, ms) : "");
 function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const set = prog === 5 ? ISO.pp : [3].includes(prog) ? ISO.home : ISO.gym;
   const pick = (pool, k) => pool[(w * 2 + sessIdx * 3 + k) % pool.length];
@@ -1226,8 +1233,8 @@ function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const list = [pick(set.low, 0), second];
   const dose = prep ? (phase === 3 ? "2 × 30 s" : "2–3 × 30–45 s") : (ISO_DOSE[phase] || ISO_DOSE[0])[prog === 5 ? 1 : 0];
   const used = new Set();
-  const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map(({ e, tag }) =>
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico")}</div>`).join("");
+  const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }) =>
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico")}${swapCell(orig, ms)}</div>`).join("");
   return rows ? `<div class="sec">${prep ? "Isometría de preparación · sin llegar al fallo, 1–2 min y empiezas" : "Isometría · al final de la sesión"}</div>${rows}` : "";
 }
 function i18nToday() { const d = new Date(); return "Hoy es " + DOW[todayDow()].toLowerCase() + ", " + d.getDate() + " de " + ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][d.getMonth()]; }
@@ -1280,7 +1287,7 @@ function renderPlan() {
   $("#app").insertAdjacentHTML("afterbegin", bar + `<div class="banner" style="margin-top:12px">🏃 <b>Carrera extra</b>: ${ad.n} ${ad.n > 1 ? "sesiones" : "sesión"} de carrera a la semana, además de tu plan de ${esc(progName(who0.program_id))}. Van en tus días de descanso de musculación. Las sesiones de carrera no hace falta marcarlas.</div>`);
 }
 function renderPlanCore() {
-  const who = me.is_admin && viewAs ? viewAs : me, other = who !== me;
+  const who = me.is_admin && viewAs ? viewAs : me, other = who !== me; curWho = who; curOther = other;
   if (other && planProg !== (PROGRAMS[who.program_id] ? who.program_id : 1)) {
     const id = PROGRAMS[who.program_id] ? who.program_id : 1;
     $("#app").innerHTML = `<p class="muted" style="margin-top:24px">Cargando el plan de ${esc(who.name)}…</p>`;
@@ -2798,9 +2805,18 @@ function runGoalHTML(who, week, lv) {
 // =====================================================================
 const swapKeyOf = (name) => plain(name).slice(0, 80);
 function mySwapOf(who, name) { const m = who?.my_swaps; return m && m[swapKeyOf(name)] || null; }
+// Grupo de ejercicios del mismo tipo: su familia; si no, la familia, isometría o activación que lo contenga
+function swapPool(name) {
+  const p = plain(name), has = (pool) => pool.some((x) => plain(x.n) === p);
+  const f = famOf(name, planProg); if (f) return f.pool;
+  const g = FAMILIES.find((x) => has(x.pool)); if (g) return g.pool;
+  for (const set of Object.values(ISO)) for (const pool of Object.values(set)) if (has(pool)) return pool;
+  const act = ACTIV.map((x) => ({ n: x[0], c: x[1] })); if (has(act)) return act;
+  return [];
+}
 function swapOptions(name) {
-  const f = famOf(name, planProg); if (!f) return [];
-  return f.pool.filter((x) => plain(x.n) !== plain(name) && !(planProg === 5 && x.no5) && !(planProg === 1 && /salto.*cajon/.test(plain(x.n)))).slice(0, 8);
+  const pool = swapPool(name); if (!pool.length) return [];
+  return pool.filter((x) => plain(x.n) !== plain(name) && !(planProg === 5 && x.no5) && !(planProg === 1 && /(salto|caida).*cajon/.test(plain(x.n)))).slice(0, 8);
 }
 function swapBtn(orig, swapped) {
   if (!swapped && !swapOptions(orig).length) return "";
