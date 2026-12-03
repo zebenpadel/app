@@ -420,7 +420,7 @@ async function start(opts = {}) {
     }
     setHeader(true); setWatermark();
     setModality();
-    $("#who").textContent = initials(me.name);
+    setWhoAvatar();
     const hash = location.hash.replace("#", "");
     if (opts.newUser) { await showRecovery(true); return; }
     go(hash || (me.is_admin ? "atletas" : "plan"));
@@ -1609,8 +1609,9 @@ async function renderProfile() {
   const pushOn = await pushState();
   const status = me.is_admin ? `<span class="pill">Entrenador</span>` : isActive(me) ? `<span class="pill">Plan activo${me.paid_until ? " hasta " + fmtDate(me.paid_until) : ""}</span>` : `<span class="pill off">Pendiente de activar</span>`;
   $("#app").innerHTML = `
-  <div class="row" style="gap:12px;margin-top:22px"><span class="avatar">${esc(initials(me.name))}</span>
+  <div class="row" style="gap:12px;margin-top:22px">${avatarHTML(me)}
     <div style="min-width:0;flex:1"><h2 style="margin:0">${esc(me.name)}</h2>${status}</div></div>
+  ${avatarEditHTML(me)}
   ${me.is_admin ? "" : `<div class="panel"><h3>Tu actividad</h3>${isActive(me)
     ? `<p style="margin:6px 0 0;font-size:15px"><b>${esc(progName(myProg()))}</b></p><p class="muted" style="font-size:14px;margin:4px 0 0">Si quieres cambiar de actividad, coméntalo con Zeben.</p>`
     : `<p class="muted" style="font-size:14px;margin:4px 0 10px">Elige qué quieres entrenar. Zeben lo verá al activar tu plan.</p><div class="chips">${Object.entries(PROGRAMS).map(([id, n]) => `<button class="chip" data-myprog="${id}" aria-pressed="${+id === myProg()}">${esc(n)}</button>`).join("")}</div>`}</div>`}
@@ -1704,7 +1705,7 @@ async function renderAthletes() {
     <button class="btn" style="margin-top:12px;width:100%" data-report="1">📊 Resumen mensual de atletas</button>
     <div class="banner">Los atletas se registran solos desde la app. Tú activas su plan cuando te pagan y pones hasta qué fecha.</div>
     <div class="athletes">${list.length ? list.map((a) => `<button class="ath" data-open="${esc(a.id)}">
-      <span class="avatar">${esc(initials(a.name))}</span>
+      ${avatarHTML(a)}
       <span style="min-width:0"><div class="nm">${esc(a.name)}</div>
       <div class="meta">${a.has_injury ? `<b style="color:var(--danger)">⚠ Lesión</b> · ` : ""}${esc(progName(a.program_id))} · ${esc(a.level)} · ${a.age ?? "—"} años · ${a.height_cm ?? "—"} cm · ${a.weight_kg ?? "—"} kg</div></span>
       ${accessPill(a)}</button>`).join("") : `<div class="empty"><b>Todavía no hay atletas.</b><br>Pásales el enlace de la app para que creen su cuenta.</div>`}</div>`;
@@ -1887,7 +1888,7 @@ async function renderAthlete() {
   $("#app").innerHTML = `
   <button class="back" id="back">← Volver a atletas</button>
   <button class="btn ghost sm" style="margin:6px 0 4px" data-report-one="${esc(a.id)}" data-from-detail="1">📊 Resumen del mes de ${esc(a.name.split(" ")[0])}</button>
-  <div class="row" style="gap:12px;margin-top:6px"><span class="avatar">${esc(initials(a.name))}</span>
+  <div class="row" style="gap:12px;margin-top:6px">${avatarHTML(a)}
     <div style="min-width:0;flex:1"><h2 style="margin:0">${esc(a.name)}</h2>${accessPill(a)} <span class="muted" style="font-size:13px">${esc(a.level)}${(a.program_id || 1) === 1 ? ` · ${esc(a.side)}` : ""}</span></div></div>
   <div class="stats">
     <div class="stat"><div class="label">Edad</div><div class="v">${a.age ?? "—"}<small>años</small></div></div>
@@ -2845,4 +2846,57 @@ document.addEventListener("click", async (e) => {
     const al = typeof athletes !== "undefined" && athletes.find((x) => x.id === who.id); if (al) al.my_swaps = m;
     swRoot.innerHTML = ""; toast(b.dataset.swpick != null ? "Ejercicio cambiado" : "Vuelve el ejercicio original"); renderPlan();
   } catch (err) { b.disabled = false; toast(err.message || "No se ha podido cambiar"); }
+});
+
+// =====================================================================
+//  FOTO DE PERFIL: cada atleta pone la imagen que quiera en su círculo
+//  Se recorta cuadrada y se reduce en el móvil (JPEG ~25 KB) antes de guardarla.
+// =====================================================================
+const AV_OK = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+const avOk = (a) => typeof a?.avatar === "string" && a.avatar.length < 120000 && AV_OK.test(a.avatar);
+function avatarHTML(a, size) {
+  const st = size ? `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px;` : "";
+  return avOk(a) ? `<span class="avatar" role="img" aria-label="Foto de ${esc(a.name || "")}" style="${st}background:url('${a.avatar}') center/cover no-repeat;"></span>`
+    : `<span class="avatar" style="${st}">${esc(initials(a?.name))}</span>`;
+}
+function setWhoAvatar() {
+  const w = $("#who"); if (!w) return;
+  if (avOk(me)) { w.textContent = ""; w.style.background = `url('${me.avatar}') center/cover no-repeat`; }
+  else { w.style.background = ""; w.textContent = initials(me.name); }
+}
+function avatarEditHTML(a) {
+  return `<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">
+    <label class="btn ghost sm" style="cursor:pointer">📷 ${avOk(a) ? "Cambiar mi foto" : "Poner mi foto"}<input type="file" accept="image/*" data-avfile="${esc(a.id)}" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none"></label>
+    ${avOk(a) ? `<button class="btn ghost sm" data-avdel="${esc(a.id)}">Quitar foto</button>` : ""}</div>`;
+}
+async function shrinkPhoto(file) {
+  // data: (la política de seguridad de la app no deja cargar blob:)
+  const url = await new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(file); });
+  {
+    const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+    const side = Math.min(img.naturalWidth, img.naturalHeight), sx = (img.naturalWidth - side) / 2, sy = (img.naturalHeight - side) / 2;
+    const c = document.createElement("canvas"); c.width = c.height = 320;
+    c.getContext("2d").drawImage(img, sx, sy, side, side, 0, 0, 320, 320);
+    let q = 0.82, out = c.toDataURL("image/jpeg", q);
+    while (out.length > 110000 && q > 0.4) { q -= 0.1; out = c.toDataURL("image/jpeg", q); }
+    return out;
+  }
+}
+async function saveAvatar(id, data) {
+  await rpc("save_avatar", { p_user: id, p_data: data });
+  if (id === me.id) { me.avatar = data; setWhoAvatar(); }
+  const al = typeof athletes !== "undefined" && athletes.find((x) => x.id === id); if (al) al.avatar = data;
+}
+document.addEventListener("change", async (e) => {
+  const inp = e.target.closest?.("[data-avfile]"); if (!inp || !inp.files?.[0]) return;
+  const f = inp.files[0];
+  if (!/^image\//.test(f.type || "image/")) { toast("Elige una imagen"); return; }
+  try { toast("Subiendo foto…"); await saveAvatar(inp.dataset.avfile, await shrinkPhoto(f)); toast("Foto guardada"); go(tab); }
+  catch (err) { toast(err?.message || "No se ha podido guardar la foto"); }
+  inp.value = "";
+});
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-avdel]"); if (!b) return;
+  b.disabled = true;
+  try { await saveAvatar(b.dataset.avdel, null); toast("Foto quitada"); go(tab); } catch (err) { b.disabled = false; toast(err.message || "No se ha podido quitar"); }
 });
