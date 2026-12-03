@@ -2349,10 +2349,30 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
   let ac = null, wake = null, tick = null;
   const fmt = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)), m = Math.floor(t / 60), s = t % 60; return `${m}:${String(s).padStart(2, "0")}`; };
   const fmtUp = (ms) => { const t = Math.floor(ms / 1000), m = Math.floor(t / 60), s = t % 60, d = Math.floor((ms % 1000) / 100); return `${m}:${String(s).padStart(2, "0")}.${d}`; };
-  const audio = () => { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === "suspended") ac.resume(); } catch (_) {} };
-  const beep = (f = 880, dur = 0.15, vol = 0.35) => { if (!ac) return; try { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; o.type = "sine"; g.gain.value = vol; o.connect(g); g.connect(ac.destination); o.start(); g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur); o.stop(ac.currentTime + dur + 0.02); } catch (_) {} if (navigator.vibrate) navigator.vibrate(dur > 0.3 ? 400 : 80); };
+  // iPhone: el sonido suena aunque el móvil esté en silencio, se desbloquea con el toque y la ganancia empieza en su valor (si no, Safari no suena)
+  let tone = null;
+  const audio = () => {
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (_) {}
+    try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state !== "running") ac.resume();
+      const b = ac.createBuffer(1, 1, 22050), src = ac.createBufferSource(); src.buffer = b; src.connect(ac.destination); src.start(0);
+    } catch (_) {}
+    try { if (!tone) { tone = new Audio("data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA=="); tone.setAttribute("playsinline", ""); } tone.play().catch(() => {}); } catch (_) {}
+  };
+  const beep = (f = 880, dur = 0.15, vol = 0.5) => {
+    if (navigator.vibrate) navigator.vibrate(dur > 0.3 ? 400 : 80);
+    if (!ac) return;
+    try {
+      if (ac.state !== "running") ac.resume();
+      const t0 = ac.currentTime + 0.01, o = ac.createOscillator(), g = ac.createGain();
+      o.type = "square"; o.frequency.setValueAtTime(f, t0);
+      g.gain.setValueAtTime(0.0001, ac.currentTime); g.gain.setValueAtTime(vol, t0); g.gain.setValueAtTime(vol, t0 + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + dur + 0.05);
+    } catch (_) {}
+  };
   const keepAwake = async (on) => { try { if (on && "wakeLock" in navigator && !wake) { wake = await navigator.wakeLock.request("screen"); wake.addEventListener?.("release", () => (wake = null)); } if (!on && wake) { await wake.release(); wake = null; } } catch (_) {} };
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && T.run) keepAwake(true); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (ac && ac.state !== "running") try { ac.resume(); } catch (_) {} if (T.run) keepAwake(true); } });
 
   const fab = document.createElement("button"); fab.className = "tm-fab"; fab.type = "button"; fab.setAttribute("aria-label", "Abrir el reloj"); fab.textContent = "⏱"; fab.hidden = true;
   document.body.appendChild(fab);
@@ -2447,7 +2467,7 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
   const parseRest = (txt) => { const m = String(txt || "").match(/(\d+(?:[.,]\d+)?)\s*(?:[–-]\s*\d+(?:[.,]\d+)?\s*)?(s|seg|min|')/i); if (!m) return 60; const v = parseFloat(m[1].replace(",", ".")); return Math.round(/min|'/i.test(m[2]) ? v * 60 : v); };
   document.addEventListener("click", (e) => {
     const rb = e.target.closest("[data-timer-rest]");
-    if (rb) { if (!T.run) { T.mode = "cd"; T.total = T.left = parseRest(rb.dataset.timerRest) * 1000; T.lastBeep = -1; } openTm(); return; }
+    if (rb) { audio(); if (!T.run) { T.mode = "cd"; T.total = T.left = parseRest(rb.dataset.timerRest) * 1000; T.lastBeep = -1; } openTm(); return; }
     if (!root.contains(e.target)) return;
     const t = e.target.closest("button,[data-tm]"); if (!t) return;
     if (t.dataset.tm === "close") { T.open = false; render(); fab.focus(); return; }
