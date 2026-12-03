@@ -431,7 +431,18 @@ async function start(opts = {}) {
 }
 
 const hasComp = () => !!(P && ((P.competition?.sessions || []).length || (P.matchday?.blocks || []).length));
-const exRow = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
+// Ejercicios a un lado: indica que la dosis es por pierna / brazo / lado
+function sideOf(name, dose) {
+  const n = String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/\bcada |\bpor (lado|pierna|brazo|mano)/.test(String(dose || "").toLowerCase() + " " + n)) return "";
+  if (/carry a una mano|suitcase|maleta/.test(n)) return "cada mano";
+  if (/una mano|un brazo|unilateral|rotacion externa/.test(n)) return "cada brazo";
+  if (/una pierna|un pie|bulgara|zancada|split (squat|jump)|step-?up|pistol|unipodal/.test(n)) return "cada pierna";
+  if (/plancha lateral|copenhague|pallof|lanzamiento (lateral|rotacional)|lenador|woodchop/.test(n)) return "cada lado";
+  return "";
+}
+const sideTag = (name, dose) => { const t = sideOf(name, dose); return t ? ` <small class="side">${t}</small>` : ""; };
+const exRow = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
 function renderTabs() {
   const t = [["plan", "Mi plan"], ["progreso", "Progreso"], ["perfil", "Perfil"]];
   if (me.is_admin) t.unshift(["atletas", "Atletas"]), t.splice(2, 0, ["editor", "Editar plan"]), t.push(["errores", "Errores"]);
@@ -1208,7 +1219,7 @@ const ACTIV = [
 function activHTML(pz, w) {
   const a = ACTIV[(w * 2) % ACTIV.length], b = ACTIV[(w * 2 + 1) % ACTIV.length], used = new Set();
   const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }, i) =>
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small></span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3])}${swapCell(orig, ms)}</div>`).join("");
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>${sideTag(e[0], [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3])}${swapCell(orig, ms)}</div>`).join("");
   return rows ? `<div class="sec">Activación explosiva · antes de la fuerza</div>${rows}` : "";
 }
 // Pádel: ¿juega ese día? (lo que marcó en su semana; si no, los días de pádel de su ficha)
@@ -1234,7 +1245,7 @@ function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const dose = prep ? (phase === 3 ? "2 × 30 s" : "2–3 × 30–45 s") : (ISO_DOSE[phase] || ISO_DOSE[0])[prog === 5 ? 1 : 0];
   const used = new Set();
   const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }) =>
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico")}${swapCell(orig, ms)}</div>`).join("");
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dose)}${sideTag(e[0], dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico")}${swapCell(orig, ms)}</div>`).join("");
   return rows ? `<div class="sec">${prep ? "Isometría de preparación · sin llegar al fallo, 1–2 min y empiezas" : "Isometría · al final de la sesión"}</div>${rows}` : "";
 }
 function i18nToday() { const d = new Date(); return "Hoy es " + DOW[todayDow()].toLowerCase() + ", " + d.getDate() + " de " + ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][d.getMonth()]; }
@@ -1305,7 +1316,7 @@ function renderPlanCore() {
   week = Math.min(8, Math.max(1, +week || 1));
   const p = phaseOf(week);
   const WS = P.warmSecs || ["1 · Foam roller", "2 · Movilidad de tobillo (dorsiflexión)", (P.ankle?.length ? 3 : 2) + " · Movilidad y activación"];
-  const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
+  const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
   const curW = autoWeek(who, D), whoW = { ...who, week_plan: effWP(who, week === curW) };
   let SD = sessionsFor(P, whoW, week);
   if (addonOf(who) && !addonRender) SD = SD.concat(runSessions(whoW, week, level, p));
@@ -1351,7 +1362,7 @@ function renderPlanCore() {
         const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, e1[0]) : null;
         const e = ms ? [ms.n, ms.c || "", e1[2], ms.n] : e1, tag = ms ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main)) ldList.push([e[0], main]); return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? swapBtn(e1[0], !!ms) : ""}</div>`; }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main)) ldList.push([e[0], main]); return `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? swapBtn(e1[0], !!ms) : ""}</div>`; }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
@@ -1562,6 +1573,7 @@ document.addEventListener("change", (e) => {
 .pick-i input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--fg)}
 .pick-i:has(input:checked){border-color:var(--fg);background:var(--fg);color:var(--bg)}
 .pick-i:has(input:checked) input{accent-color:var(--bg)}
+.side{display:block;text-align:right;font:800 12px var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--ball-deep);margin-top:2px}
 .pct{display:inline-block;background:var(--pelota,#DCF23F);color:#111113;border-radius:999px;padding:1px 8px;font:800 12px var(--body);vertical-align:middle;white-space:nowrap}
 .pick.days .pick-i{position:relative;padding:11px 2px}
 .pick.days input{position:absolute;opacity:0;pointer-events:none}
