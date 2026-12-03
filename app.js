@@ -2316,6 +2316,14 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
 .tm-row{display:flex;gap:8px;margin-top:8px}.tm-row .btn{flex:1}
 .tm-adj{display:flex;gap:8px;justify-content:center;margin-bottom:10px}.tm-adj button{border:1px solid var(--line);background:transparent;color:var(--fg);border-radius:999px;padding:8px 16px;font:700 15px var(--body);cursor:pointer}
 .tm-int{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.tm-set{display:grid;gap:8px;margin-bottom:10px}
+.tm-line{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:14px;padding:8px 10px}
+.tm-line .lb{flex:1;font:800 13px var(--body);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.tm-line button{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:800 22px var(--body);cursor:pointer;flex-shrink:0}
+.tm-line .val{display:flex;align-items:center;gap:2px}
+.tm-line .val input{width:46px;font:800 20px var(--body);padding:8px 2px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);text-align:center}
+.tm-line .val span{font:800 18px var(--body)}
+.tm-total{text-align:center;font-size:13px;color:var(--muted);margin:2px 0 8px}
 .tm-int label{display:flex;flex-direction:column;gap:4px;font:700 12px var(--body);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .tm-int input{font:700 18px var(--body);padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);width:100%;box-sizing:border-box;text-align:center}
 .tm-note{font-size:13px;color:var(--muted);text-align:center;margin:10px 0 0}
@@ -2325,7 +2333,7 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
   document.head.appendChild(st);
 
   const T = { mode: "cd", run: false, end: 0, left: 60000, total: 60000, chStart: 0, chAcc: 0,
-    work: 40, rest: 20, rounds: 8, round: 1, phase: "work", open: false, lastBeep: -1 };
+    work: 40, rest: 20, rounds: 8, round: 1, phase: "work", open: false, lastBeep: -1, pre: 0 };
   let ac = null, wake = null, tick = null;
   const fmt = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)), m = Math.floor(t / 60), s = t % 60; return `${m}:${String(s).padStart(2, "0")}`; };
   const fmtUp = (ms) => { const t = Math.floor(ms / 1000), m = Math.floor(t / 60), s = t % 60, d = Math.floor((ms % 1000) / 100); return `${m}:${String(s).padStart(2, "0")}.${d}`; };
@@ -2342,17 +2350,23 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
   setInterval(() => { const show = !!document.querySelector("article.day") || T.run; fab.hidden = !show || T.open; }, 500);
 
   function startTick() { clearInterval(tick); tick = setInterval(step, 100); }
-  function stop() { T.run = false; clearInterval(tick); keepAwake(false); }
+  function stop() { T.run = false; T.pre = 0; clearInterval(tick); keepAwake(false); }
   function step() {
     const now = Date.now();
+    if (T.pre) {
+      const r = T.pre - now;
+      if (r > 0) { const s = Math.ceil(r / 1000); if (s !== T.lastBeep) { T.lastBeep = s; beep(660, 0.12); } paint(); return; }
+      T.pre = 0; T.lastBeep = -1; beep(1040, 0.45, 0.45);
+      if (T.mode === "ch") T.chStart = now; else T.end = now + T.left;
+    }
     if (T.mode === "cd" || T.mode === "int") {
       T.left = T.end - now;
       const sec = Math.ceil(T.left / 1000);
-      if (sec <= 3 && sec >= 1 && sec !== T.lastBeep) { T.lastBeep = sec; beep(660, 0.12); }
+      if (sec <= 5 && sec >= 1 && sec !== T.lastBeep) { T.lastBeep = sec; beep(660, 0.12); }
       if (T.left <= 0) {
         if (T.mode === "cd") { beep(990, 0.6, 0.45); stop(); T.left = 0; }
         else {
-          if (T.phase === "work" && T.rest > 0) { T.phase = "rest"; T.total = T.rest * 1000; }
+          if (T.phase === "work" && T.rest > 0 && T.round < T.rounds) { T.phase = "rest"; T.total = T.rest * 1000; }
           else if (T.round < T.rounds) { T.round++; T.phase = "work"; T.total = T.work * 1000; }
           else { beep(990, 0.8, 0.45); stop(); T.left = 0; T.phase = "fin"; render(); return; }
           beep(T.phase === "work" ? 1040 : 520, 0.45, 0.45); T.end = now + T.total; T.left = T.total; T.lastBeep = -1;
@@ -2364,13 +2378,16 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
   function paint() {
     const big = root.querySelector(".tm-big"), bar = root.querySelector(".tm-bar span");
     let txt;
-    if (T.mode === "ch") txt = fmtUp(T.chAcc + (T.run ? Date.now() - T.chStart : 0));
+    if (T.pre) txt = String(Math.max(1, Math.ceil((T.pre - Date.now()) / 1000)));
+    else if (T.mode === "ch") txt = fmtUp(T.chAcc + (T.run ? Date.now() - T.chStart : 0));
     else txt = fmt(T.left);
     if (big) big.textContent = txt;
-    if (bar) bar.style.width = T.mode === "ch" ? "0" : `${Math.min(100, 100 - (T.left / T.total) * 100)}%`;
+    if (bar) bar.style.width = T.mode === "ch" || T.pre ? "0" : `${Math.min(100, 100 - (T.left / T.total) * 100)}%`;
     const ph = root.querySelector(".tm-phase");
-    if (ph && T.mode === "int") { ph.className = "tm-phase " + (T.phase === "rest" ? "rest" : "work"); ph.textContent = T.phase === "fin" ? "¡Terminado!" : `Ronda ${T.round} de ${T.rounds} · ${T.phase === "rest" ? "Descanso" : "Trabajo"}`; }
-    if (T.run && !T.open) { fab.classList.add("run"); fab.textContent = `⏱ ${T.mode === "ch" ? fmtUp(T.chAcc + Date.now() - T.chStart).split(".")[0] : fmt(T.left)}`; }
+    if (ph && T.pre) { ph.className = "tm-phase work"; ph.textContent = "Prepárate"; }
+    else if (ph && T.mode !== "int") ph.textContent = "";
+    else if (ph && T.mode === "int") { ph.className = "tm-phase " + (T.phase === "rest" ? "rest" : "work"); ph.textContent = T.phase === "fin" ? "¡Terminado!" : `Ronda ${T.round} de ${T.rounds} · ${T.phase === "rest" ? "Descanso" : "Trabajo"}`; }
+    if (T.run && !T.open) { fab.classList.add("run"); fab.textContent = `⏱ ${T.pre ? txt : T.mode === "ch" ? fmtUp(T.chAcc + Date.now() - T.chStart).split(".")[0] : fmt(T.left)}`; }
     else { fab.classList.remove("run"); fab.textContent = "⏱"; }
     const go = root.querySelector("[data-tm=go]"); if (go) go.textContent = T.run ? "Pausa" : (T.mode === "ch" ? (T.chAcc ? "Seguir" : "Empezar") : (T.left < T.total && T.left > 0 ? "Seguir" : "Empezar"));
   }
@@ -2381,7 +2398,11 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
     let body = "";
     if (T.mode === "cd") body = `<div class="tm-chips">${[[30, "30 s"], [45, "45 s"], [60, "1 min"], [90, "1:30"], [120, "2 min"], [180, "3 min"]].map(([v, t]) => `<button type="button" data-tm-set="${v}">${t}</button>`).join("")}</div>
       <div class="tm-adj"><button type="button" data-tm-add="-15">− 15 s</button><button type="button" data-tm-add="15">+ 15 s</button></div>`;
-    if (T.mode === "int") body = `<div class="tm-int"><label>Trabajo (s)<input type="number" inputmode="numeric" min="5" max="600" data-tm-in="work" value="${T.work}"></label><label>Descanso (s)<input type="number" inputmode="numeric" min="0" max="600" data-tm-in="rest" value="${T.rest}"></label><label>Rondas<input type="number" inputmode="numeric" min="1" max="50" data-tm-in="rounds" value="${T.rounds}"></label></div>
+    const mmss = (k, v) => `<span class="val"><input type="number" inputmode="numeric" min="0" max="60" aria-label="Minutos" data-tm-min="${k}" value="${Math.floor(v / 60)}"><span>:</span><input type="number" inputmode="numeric" min="0" max="59" aria-label="Segundos" data-tm-sec="${k}" value="${String(v % 60).padStart(2, "0")}"></span>`;
+    const row = (k, lbl, val) => `<div class="tm-line"><span class="lb">${lbl}</span><button type="button" data-tm-step="${k},-1" aria-label="Menos ${lbl}">−</button>${val}<button type="button" data-tm-step="${k},1" aria-label="Más ${lbl}">+</button></div>`;
+    if (T.mode === "cd") body += `<div class="tm-set">${row("cd", "A tu medida", mmss("cd", Math.round(T.total / 1000)))}</div>`;
+    if (T.mode === "int") body = `<div class="tm-set">${row("work", "Trabajo", mmss("work", T.work))}${row("rest", "Descanso", mmss("rest", T.rest))}${row("rounds", "Rondas", `<span class="val"><input type="number" inputmode="numeric" min="1" max="99" aria-label="Rondas" data-tm-in="rounds" value="${T.rounds}" style="width:60px"></span>`)}</div>
+      <p class="tm-total">Total: ${fmt(((T.work + T.rest) * T.rounds - T.rest) * 1000)} · ${T.rounds} ${T.rounds === 1 ? "ronda" : "rondas"} de ${fmt(T.work * 1000)} trabajando${T.rest ? ` y ${fmt(T.rest * 1000)} descansando` : ""}</p>
       <div class="tm-chips">${[[40, 20, 8, "40/20 ×8"], [20, 10, 8, "Tabata"], [60, 0, 10, "EMOM 10"]].map(([w, r, n, t]) => `<button type="button" data-tm-pre="${w},${r},${n}">${t}</button>`).join("")}</div>`;
     root.innerHTML = `<div class="tm-back" data-tm="close"></div><div class="tm-sheet" role="dialog" aria-modal="true" aria-label="Reloj">
       <div class="tm-head"><h3>Reloj</h3><button type="button" class="tm-x" data-tm="close" aria-label="Cerrar">×</button></div>
@@ -2389,19 +2410,23 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
       <div class="tm-phase"></div><div class="tm-big" aria-live="off">0:00</div>${T.mode === "ch" ? "" : `<div class="tm-bar"><span></span></div>`}
       ${body}
       <div class="tm-row"><button type="button" class="btn" data-tm="go">Empezar</button><button type="button" class="btn ghost" data-tm="reset">Reiniciar</button></div>
-      <p class="tm-note">Suena un pitido en los 3 últimos segundos y al terminar. Puedes cerrar esta ventana: el reloj sigue contando abajo a la derecha.</p></div>`;
+      <p class="tm-note">Al empezar cuenta 3 segundos para que te prepares. Suena un pitido en los 5 últimos segundos y al terminar. Puedes cerrar esta ventana: el reloj sigue contando abajo a la derecha.</p></div>`;
     paint();
   }
   function go() {
     audio();
+    if (T.run && T.pre) { stop(); paint(); return; }
     if (T.run) { if (T.mode === "ch") { T.chAcc += Date.now() - T.chStart; } else T.left = T.end - Date.now(); stop(); paint(); return; }
-    if (T.mode === "ch") { T.chStart = Date.now(); }
+    let fresh;
+    if (T.mode === "ch") { fresh = !T.chAcc; T.chStart = Date.now(); }
     else {
-      if (T.mode === "int" && (T.phase === "fin" || T.left <= 0 || T.left >= T.total)) { T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; }
+      fresh = (T.mode === "int" && T.phase === "fin") || T.left <= 0 || T.left >= T.total;
+      if (T.mode === "int" && fresh) { T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; }
       if (T.mode === "cd" && T.left <= 0) T.left = T.total;
       T.end = Date.now() + T.left; T.lastBeep = -1;
     }
-    T.run = true; keepAwake(true); startTick(); paint();
+    if (fresh) { T.pre = Date.now() + 3000; T.lastBeep = -1; }
+    T.run = true; keepAwake(true); startTick(); if (T.pre) step(); else paint();
   }
   function reset() { stop(); if (T.mode === "ch") T.chAcc = 0; else if (T.mode === "int") { T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; } else T.left = T.total; render(); }
   const openTm = () => { T.open = true; render(); root.querySelector("[data-tm=go]")?.focus(); };
@@ -2417,14 +2442,31 @@ window.addEventListener("beforeunload", (e) => { if (tab === "editor" && edDirty
     if (t.dataset.tmMode) { if (T.mode !== t.dataset.tmMode) { stop(); T.mode = t.dataset.tmMode; if (T.mode === "int") { T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; } if (T.mode === "cd") { T.total = T.left = T.total || 60000; } } render(); return; }
     if (t.dataset.tmSet) return setCd(+t.dataset.tmSet);
     if (t.dataset.tmAdd) { const d = +t.dataset.tmAdd * 1000; if (T.run) { T.end = Math.max(Date.now() + 1000, T.end + d); T.total = Math.max(1000, T.total + d); } else { T.left = Math.max(5000, T.left + d); T.total = T.left; } paint(); return; }
+    if (t.dataset.tmStep) {
+      const [k, dir] = t.dataset.tmStep.split(","), sgn = +dir;
+      if (k === "rounds") T.rounds = Math.min(99, Math.max(1, T.rounds + sgn));
+      else if (k === "cd") { const v = Math.round(T.total / 1000), st = v >= 120 ? 15 : 5; return setCd(Math.min(3600, Math.max(5, v + sgn * st))); }
+      else { const v = T[k], st = v >= 120 ? 15 : 5; T[k] = Math.min(3600, Math.max(k === "rest" ? 0 : 5, v + sgn * st)); }
+      stop(); T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; render(); return;
+    }
     if (t.dataset.tmPre) { stop(); [T.work, T.rest, T.rounds] = t.dataset.tmPre.split(",").map(Number); T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; render(); return; }
     if (t.dataset.tm === "go") return go();
     if (t.dataset.tm === "reset") return reset();
   });
   document.addEventListener("change", (e) => {
-    const k = e.target.dataset?.tmIn; if (!k) return;
-    const lim = { work: [5, 600], rest: [0, 600], rounds: [1, 50] }[k], v = Math.min(lim[1], Math.max(lim[0], Math.round(+e.target.value || 0)));
-    T[k] = v; e.target.value = v; stop(); T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; paint();
+    const ds = e.target.dataset || {};
+    if (ds.tmIn === "rounds") { T.rounds = Math.min(99, Math.max(1, Math.round(+e.target.value || 1))); }
+    else if (ds.tmMin || ds.tmSec) {
+      const k = ds.tmMin || ds.tmSec, box = e.target.closest(".val");
+      const m = Math.max(0, Math.round(+box.querySelector("[data-tm-min]").value || 0)), sc = Math.max(0, Math.round(+box.querySelector("[data-tm-sec]").value || 0));
+      const v = Math.min(3600, m * 60 + sc);
+      if (k === "cd") { stop(); T.mode = "cd"; T.total = T.left = Math.max(5, v) * 1000; T.lastBeep = -1; paint(); return; }
+      T[k] = Math.max(k === "rest" ? 0 : 5, v);
+    } else return;
+    // sin volver a pintar las casillas (para no perder lo que se está escribiendo)
+    stop(); T.round = 1; T.phase = "work"; T.total = T.left = T.work * 1000; paint();
+    const tot = root.querySelector(".tm-total");
+    if (tot) tot.textContent = `Total: ${fmt(((T.work + T.rest) * T.rounds - T.rest) * 1000)} · ${T.rounds} ${T.rounds === 1 ? "ronda" : "rondas"} de ${fmt(T.work * 1000)} trabajando${T.rest ? ` y ${fmt(T.rest * 1000)} descansando` : ""}`;
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && T.open) { T.open = false; render(); } });
 })();
