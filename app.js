@@ -175,7 +175,7 @@ function matchAware(list, pad, w, sched) {
     for (let j = 0; j < n; j++) if (!used[j]) { used[j] = 1; arr.push(j); perm(arr, used); arr.pop(); used[j] = 0; }
   };
   perm([], []);
-  return best.map((j, i) => {
+  const out = best.map((j, i) => {
     const slot = list[i], d = list[j], day = days[i];
     const when = hard.includes(day) ? "hoy" : "mañana";
     // Explosividad o pliometría que no se pueden apartar del partido intenso: se cambian por agilidad suave
@@ -183,6 +183,13 @@ function matchAware(list, pad, w, sched) {
     const warn = !sub && risk(day) > 0 && load(d.key) >= 2 ? when : "";
     return { ...d, schedKey: slot.schedKey, when: DOW[day], fixDay: day, fisDay: slot.fisDay, hora: slot.hora, moved: j !== i && !sub, matchWarn: warn, matchSub: sub };
   });
+  // Si la explosividad se cambió por agilidad por el partido intenso y esa semana toca pliometría en un día tranquilo,
+  // ese día se hace la explosividad: así la semana tiene fuerza, agilidad y explosividad.
+  if (w % 2 === 0) {
+    const ex = out.find((d) => d.key === "explo" && d.matchSub), ag = out.find((d) => d.key === "agil" && !d.matchSub && !d.matchWarn);
+    if (ex && ag) ag.toExplo = DOW[ex.fixDay];
+  }
+  return out;
 }
 function sessionsBase(prog, a, w) {
   if (!prog?.days) return [];
@@ -1345,6 +1352,10 @@ function renderPlanCore() {
           title: "Agilidad y coordinación suave", doseOv: P.dose.agil[level][p], restOv: P.rest.agil[p],
           note: "Hoy toca agilidad suave en lugar de explosividad: así llegas fresco a tu partido intenso. Movimientos rápidos pero sin cansarte; si notas las piernas cargadas, haz solo la mitad." };
       }
+    } else if (planProg === 1 && d.key === "agil" && d.toExplo && P.days.find((x) => x.key === "explo") && P.dose?.explo) {
+      const eb = P.days.find((x) => x.key === "explo");
+      d = { ...eb, key: d.key, swapKey: "explo", schedKey: d.schedKey, when: d.when, fixDay: d.fixDay, fisDay: d.fisDay, hora: d.hora, toExplo: d.toExplo,
+        title: String(eb.title || "").replace(/^Día \d+\s*·\s*/i, ""), doseOv: P.dose.explo[level][p], restOv: P.rest.explo[p], note: eb.note };
     } else if (planProg === 1 && d.key === "agil") d = week % 2 === 0 ? plioDay(d, week, level, p) : agilDay(d, week);
     if (planProg === 2) d = hyroxDay(d, week, level, p, Math.max(0, SD.findIndex((x) => x.key === d.key)));
     if (((planProg === 6 || planProg === 7) && d.key === "agil") || (d.isRun && d.key === "run_agil")) d = runTestDay(d, week, level, d.isRun ? (addonOf(who)?.prog === 7 ? 10 : 5) : planProg === 7 ? 10 : 5);
@@ -1355,6 +1366,7 @@ function renderPlanCore() {
       <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}${d.hora && dowOf(d) === d.fisDay ? ` · ${esc(d.hora)} h` : who.runHours?.[dowOf(d)] ? ` · ${esc(who.runHours[dowOf(d)])} h` : ""}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
       <button type="button" class="dose dose-btn" data-timer-rest="${esc(d.restOv || P.rest[d.key][p])}" aria-label="Abrir el reloj con este descanso">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}<span class="dose-clock">⏱ Reloj</span></button></div>
       ${d.matchSub ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--ball)"><b>Partido intenso ${d.matchSub}.</b> Hoy no toca explosividad: la cambiamos por agilidad y coordinación suave para que llegues fresco.</div>` : ""}
+      ${d.toExplo ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--ball)"><b>Hoy toca explosividad en lugar de pliometría.</b> El ${esc(d.toExplo.toLowerCase())} la cambiamos por agilidad suave por tu partido intenso; así esta semana no te quedas sin ella.</div>` : ""}
       ${d.matchWarn ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--danger)"><b>Partido intenso ${d.matchWarn}.</b> Haz esta sesión suave: quita 1 serie a cada ejercicio y no llegues al fallo.</div>` : d.moved ? `<div class="banner" style="margin:10px 16px 0">Sesión cambiada de día para que llegues fresco a tu partido intenso.</div>` : ""}
       ${planProg === 1 ? isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key), true) : ""}
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
