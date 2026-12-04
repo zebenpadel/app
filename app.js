@@ -1409,7 +1409,7 @@ function renderPlanCore() {
     const doseParts = String(d.doseOv || P.dose[d.key][level][p]).split("|");
     const doseAt = (i) => personalDose(pz, doseParts[Math.min(i, doseParts.length - 1)]);
     const k = `${week}-${d.key}`; const isDone = !!D[k]; const ldList = [];
-    return `<article class="day"${!other && !(me.is_admin && !other) ? ` data-ck="${esc(`${who.id}|${planProg}|${week}|${d.key}`)}"` : ""} style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
+    return `<article class="day"${addonRender && other ? "" : ` data-ck="${esc(`${who.id}|${planProg}|${week}|${d.key}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`} style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
       <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}${d.hora && dowOf(d) === d.fisDay ? ` · ${esc(d.hora)} h` : who.runHours?.[dowOf(d)] ? ` · ${esc(who.runHours[dowOf(d)])} h` : ""}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
       <button type="button" class="dose dose-btn" data-timer-rest="${esc(d.restOv || P.rest[d.key][p])}" aria-label="Abrir el reloj con este descanso">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}<span class="dose-clock">⏱ Reloj</span></button></div>
       ${d.matchSub ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--ball)"><b>Partido intenso ${d.matchSub}.</b> Hoy no toca explosividad: la cambiamos por agilidad y coordinación suave para que llegues fresco.</div>` : ""}
@@ -2867,6 +2867,7 @@ document.addEventListener("click", async (e) => {
 (() => { const st = document.createElement("style"); st.textContent = `
 .ex-ck{grid-column:1/-1;justify-self:start;margin-top:10px;border:2px solid var(--line);background:transparent;color:var(--fg);border-radius:999px;padding:8px 16px;font:800 14px var(--body);cursor:pointer;min-height:40px}
 .ex.ck-on{background:color-mix(in srgb,var(--pelota) 18%,transparent)}.ex.ck-on .n::before{content:"✓ ";color:var(--ball-deep)}
+.ex-ck.ro{cursor:default;display:inline-block}.ex-ck.ro.off{color:var(--muted);border-style:dashed}
 .ex.ck-on .ex-ck{background:var(--ball-deep);border-color:var(--ball-deep);color:#fff}
 .ck-count{margin-top:6px;font:700 13px var(--body);color:var(--muted)}.ck-count.all{color:var(--ball-deep)}
 .pulse{animation:ckp 1s ease-in-out 3}@keyframes ckp{50%{transform:scale(1.05)}}
@@ -2942,37 +2943,60 @@ function runGoalHTML(who, week, lv) {
 
 // =====================================================================
 //  CHECK POR EJERCICIO: el atleta marca cada ejercicio al terminarlo para saber por cuál va.
-//  Se guarda en su móvil (por semana y sesión); no hace falta internet.
+//  Se guarda en su móvil y en su ficha (ex_checks) para que el entrenador lo vea en su plan.
 // =====================================================================
 const CK_KEY = "zeben-ck";
 const ckLoad = () => { try { return JSON.parse(localStorage.getItem(CK_KEY) || "{}") || {}; } catch (_) { return {}; } };
-const ckSave = (o) => { try { const ks = Object.keys(o); if (ks.length > 600) ks.slice(0, ks.length - 600).forEach((k) => delete o[k]); localStorage.setItem(CK_KEY, JSON.stringify(o)); } catch (_) {} };
-let CK = ckLoad();
+let CK = ckLoad(), ckMerged = null, ckTimer = null, ckFetched = {};
+function ckSave() {
+  try { const ks = Object.keys(CK); if (ks.length > 600) ks.slice(0, ks.length - 600).forEach((k) => delete CK[k]); localStorage.setItem(CK_KEY, JSON.stringify(CK)); } catch (_) {}
+  if (!me || me.is_admin) return;   // el entrenador prueba en su móvil; lo del atleta se sube a su ficha
+  clearTimeout(ckTimer);
+  ckTimer = setTimeout(() => {
+    const mine = Object.keys(CK).filter((k) => k.startsWith(me.id + "|")).slice(-250), out = {};
+    mine.forEach((k) => (out[k] = 1));
+    rpc("save_ex_checks", { p_data: out }).then(() => { me.ex_checks = out; }).catch(() => {});
+  }, 1200);
+}
 function ckCount(art) {
   const rows = [...art.querySelectorAll(".ex[data-ckid]")], n = rows.filter((x) => x.classList.contains("ck-on")).length;
-  const c = art.querySelector(".ck-count"); if (c) { c.textContent = `${n}/${rows.length} ejercicios hechos`; c.classList.toggle("all", n === rows.length && n > 0); }
+  const c = art.querySelector(".ck-count");
+  if (c) { c.textContent = `${art.dataset.ckro ? art.dataset.ckro + ": " : ""}${n}/${rows.length} ejercicios hechos`; c.classList.toggle("all", n === rows.length && n > 0); }
   return [n, rows.length];
 }
 function exChecks() {
+  if (me && !me.is_admin && me.ex_checks && ckMerged !== me.id) { ckMerged = me.id; if (typeof me.ex_checks === "object") Object.keys(me.ex_checks).forEach((k) => (CK[k] = 1)); }
   document.querySelectorAll("article.day[data-ck]").forEach((art) => {
-    const base = art.dataset.ck, seen = {};
+    const base = art.dataset.ck, ro = !!art.dataset.ckro, seen = {};
+    const src = ro ? ((viewAs && viewAs.ex_checks) || {}) : CK;
     const rows = [...art.querySelectorAll(".ex")].filter((x) => x.querySelector(".n") && !x.classList.contains("gone"));
     if (!rows.length) return;
     rows.forEach((row) => {
       const name = row.querySelector(".n").textContent.trim(); seen[name] = (seen[name] || 0) + 1;
-      const id = `${base}|${name}|${seen[name]}`, on = !!CK[id];
+      const id = `${base}|${name}|${seen[name]}`, on = !!src[id];
       row.dataset.ckid = id; row.classList.toggle("ck-on", on);
-      row.insertAdjacentHTML("beforeend", `<button type="button" class="ex-ck" data-exck="1" aria-pressed="${on}">${on ? "✓ Hecho" : "Marcar hecho"}</button>`);
+      row.insertAdjacentHTML("beforeend", ro ? (on ? `<span class="ex-ck ro">✓ Hecho</span>` : `<span class="ex-ck ro off">Sin marcar</span>`) : `<button type="button" class="ex-ck" data-exck="1" aria-pressed="${on}">${on ? "✓ Hecho" : "Marcar hecho"}</button>`);
     });
     const head = art.querySelector(".day-head > div");
     if (head) head.insertAdjacentHTML("beforeend", `<div class="ck-count" aria-live="polite"></div>`);
     ckCount(art);
   });
+  // Entrenador en el plan de un atleta: trae sus checks al momento (como mucho cada 15 s)
+  if (me?.is_admin && viewAs && document.querySelector("article.day[data-ckro]")) {
+    const id = viewAs.id, now = Date.now();
+    if (!ckFetched[id] || now - ckFetched[id] > 15000) {
+      ckFetched[id] = now;
+      q(sb.from("profiles").select("ex_checks").eq("id", id).maybeSingle()).then((r) => {
+        const v = r?.ex_checks || {}; if (!viewAs || viewAs.id !== id) return;
+        if (JSON.stringify(v) !== JSON.stringify(viewAs.ex_checks || {})) { viewAs.ex_checks = v; const al = athletes?.find?.((x) => x.id === id); if (al) al.ex_checks = v; if (tab === "plan") renderPlan(); }
+      }).catch(() => {});
+    }
+  }
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-exck]"); if (!b) return;
   const row = b.closest(".ex"), art = b.closest("article.day"), id = row?.dataset.ckid; if (!id) return;
-  const on = !CK[id]; if (on) CK[id] = 1; else delete CK[id]; ckSave(CK);
+  const on = !CK[id]; if (on) CK[id] = 1; else delete CK[id]; ckSave();
   row.classList.toggle("ck-on", on); b.setAttribute("aria-pressed", on); b.textContent = on ? "✓ Hecho" : "Marcar hecho";
   const [n, t] = ckCount(art);
   if (on && n === t) { const d = art.querySelector("[data-done]"); if (d && d.getAttribute("aria-pressed") !== "true") { toast("¡Todos los ejercicios hechos! Marca la sesión como hecha"); d.classList.add("pulse"); } }
