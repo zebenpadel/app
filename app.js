@@ -1409,7 +1409,7 @@ function renderPlanCore() {
     const doseParts = String(d.doseOv || P.dose[d.key][level][p]).split("|");
     const doseAt = (i) => personalDose(pz, doseParts[Math.min(i, doseParts.length - 1)]);
     const k = `${week}-${d.key}`; const isDone = !!D[k]; const ldList = [];
-    return `<article class="day" style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
+    return `<article class="day"${!other && !(me.is_admin && !other) ? ` data-ck="${esc(`${who.id}|${planProg}|${week}|${d.key}`)}"` : ""} style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
       <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}${d.hora && dowOf(d) === d.fisDay ? ` · ${esc(d.hora)} h` : who.runHours?.[dowOf(d)] ? ` · ${esc(who.runHours[dowOf(d)])} h` : ""}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
       <button type="button" class="dose dose-btn" data-timer-rest="${esc(d.restOv || P.rest[d.key][p])}" aria-label="Abrir el reloj con este descanso">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}<span class="dose-clock">⏱ Reloj</span></button></div>
       ${d.matchSub ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--ball)"><b>Partido intenso ${d.matchSub}.</b> Hoy no toca explosividad: la cambiamos por agilidad y coordinación suave para que llegues fresco.</div>` : ""}
@@ -1453,6 +1453,7 @@ function renderPlanCore() {
     <h2>${showAllDays || !planned ? "Sesiones" : "Tu sesión"}</h2>${days}` : ""}${hasComp() ? `<div class="banner" style="margin-top:18px">¿Semana de partidos o día de competición? Lo tienes en la pestaña <button class="linkbtn" data-tab="competicion">Competición</button>.</div>` : ""}
     <h2>${planProg === 1 ? "Tu nivel" : "Tu experiencia"}</h2>
     <div class="phase"><b>${esc(planProg === 1 ? LV[level] : LEVEL_TEXT[LV[level]] || LV[level])}</b><div class="muted" style="font-size:14px">${me.is_admin ? "Como entrenador puedes cambiarlo en Perfil para ver otros niveles." : "Si crees que no es el tuyo, cámbialo en Perfil o coméntalo con Zeben."}</div></div>`;
+  exChecks();
 }
 
 // Pestaña Competición: semana de competición y día de partido, aparte del plan diario
@@ -2864,6 +2865,11 @@ document.addEventListener("click", async (e) => {
 //  VÍDEO PROPIO (solo el entrenador): pegar el enlace de un vídeo para un ejercicio
 // =====================================================================
 (() => { const st = document.createElement("style"); st.textContent = `
+.ex-ck{grid-column:1/-1;justify-self:start;margin-top:10px;border:2px solid var(--line);background:transparent;color:var(--fg);border-radius:999px;padding:8px 16px;font:800 14px var(--body);cursor:pointer;min-height:40px}
+.ex.ck-on{background:color-mix(in srgb,var(--pelota) 18%,transparent)}.ex.ck-on .n::before{content:"✓ ";color:var(--ball-deep)}
+.ex.ck-on .ex-ck{background:var(--ball-deep);border-color:var(--ball-deep);color:#fff}
+.ck-count{margin-top:6px;font:700 13px var(--body);color:var(--muted)}.ck-count.all{color:var(--ball-deep)}
+.pulse{animation:ckp 1s ease-in-out 3}@keyframes ckp{50%{transform:scale(1.05)}}
 .ex-tools{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.ex-tools .vid-edit{margin-left:0}
 .ex-note{grid-column:1/-1;margin-top:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--pelota) 35%,var(--surface));border-left:4px solid var(--pelota);font-size:14px;color:var(--fg)}
 .ex.gone>*:not(.ex-tools):not(.gone-tag){opacity:.4}.ex.gone .n{text-decoration:line-through}
@@ -2933,6 +2939,45 @@ function runGoalHTML(who, week, lv) {
   const now = week === 8 ? `<b>¡Esta semana corres tus ${km} km!</b> ` : week === 4 ? `<b>Esta semana tienes la prueba de ${ctl} km.</b> ` : "";
   return `<div class="banner" style="margin-top:18px;border-left:4px solid var(--ball)">🏁 ${now}<b>Cuándo corres los ${km} km:</b> prueba de control de ${ctl} km en la <b>semana 4A</b> y los <b>${km} km completos en la semana 4B</b> (la última del plan). Las dos van el día de la tirada larga. Hasta entonces, las series, la tirada larga y la fuerza te preparan para llegar.</div>`;
 }
+
+// =====================================================================
+//  CHECK POR EJERCICIO: el atleta marca cada ejercicio al terminarlo para saber por cuál va.
+//  Se guarda en su móvil (por semana y sesión); no hace falta internet.
+// =====================================================================
+const CK_KEY = "zeben-ck";
+const ckLoad = () => { try { return JSON.parse(localStorage.getItem(CK_KEY) || "{}") || {}; } catch (_) { return {}; } };
+const ckSave = (o) => { try { const ks = Object.keys(o); if (ks.length > 600) ks.slice(0, ks.length - 600).forEach((k) => delete o[k]); localStorage.setItem(CK_KEY, JSON.stringify(o)); } catch (_) {} };
+let CK = ckLoad();
+function ckCount(art) {
+  const rows = [...art.querySelectorAll(".ex[data-ckid]")], n = rows.filter((x) => x.classList.contains("ck-on")).length;
+  const c = art.querySelector(".ck-count"); if (c) { c.textContent = `${n}/${rows.length} ejercicios hechos`; c.classList.toggle("all", n === rows.length && n > 0); }
+  return [n, rows.length];
+}
+function exChecks() {
+  document.querySelectorAll("article.day[data-ck]").forEach((art) => {
+    const base = art.dataset.ck, seen = {};
+    const rows = [...art.querySelectorAll(".ex")].filter((x) => x.querySelector(".n") && !x.classList.contains("gone"));
+    if (!rows.length) return;
+    rows.forEach((row) => {
+      const name = row.querySelector(".n").textContent.trim(); seen[name] = (seen[name] || 0) + 1;
+      const id = `${base}|${name}|${seen[name]}`, on = !!CK[id];
+      row.dataset.ckid = id; row.classList.toggle("ck-on", on);
+      row.insertAdjacentHTML("beforeend", `<button type="button" class="ex-ck" data-exck="1" aria-pressed="${on}">${on ? "✓ Hecho" : "Marcar hecho"}</button>`);
+    });
+    const head = art.querySelector(".day-head > div");
+    if (head) head.insertAdjacentHTML("beforeend", `<div class="ck-count" aria-live="polite"></div>`);
+    ckCount(art);
+  });
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-exck]"); if (!b) return;
+  const row = b.closest(".ex"), art = b.closest("article.day"), id = row?.dataset.ckid; if (!id) return;
+  const on = !CK[id]; if (on) CK[id] = 1; else delete CK[id]; ckSave(CK);
+  row.classList.toggle("ck-on", on); b.setAttribute("aria-pressed", on); b.textContent = on ? "✓ Hecho" : "Marcar hecho";
+  const [n, t] = ckCount(art);
+  if (on && n === t) { const d = art.querySelector("[data-done]"); if (d && d.getAttribute("aria-pressed") !== "true") { toast("¡Todos los ejercicios hechos! Marca la sesión como hecha"); d.classList.add("pulse"); } }
+  else if (on) { const nx = [...art.querySelectorAll(".ex[data-ckid]:not(.ck-on)")][0]; if (nx) nx.scrollIntoView({ behavior: "smooth", block: "center" }); }
+});
 
 // =====================================================================
 //  CAMBIAR EJERCICIO (el atleta, desde su plan): otras opciones que trabajan lo mismo
