@@ -443,9 +443,9 @@ function sideOf(name, dose) {
   const n = String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   if (/\bcada |\bpor (lado|pierna|brazo|mano)/.test(String(dose || "").toLowerCase() + " " + n)) return "";
   if (/carry a una mano|suitcase|maleta/.test(n)) return "cada mano";
-  if (/una mano|un brazo|unilateral|rotacion externa/.test(n)) return "cada brazo";
+  if (/una mano|un brazo|unilateral|rotacion externa|punetazo/.test(n)) return "cada brazo";
   if (/una pierna|un pie|bulgara|zancada|split (squat|jump)|step-?up|pistol|unipodal/.test(n)) return "cada pierna";
-  if (/plancha lateral|copenhague|pallof|lanzamiento (lateral|rotacional)|lenador|woodchop/.test(n)) return "cada lado";
+  if (/plancha lateral|copenhague|pallof|lanzamiento (lateral|rotacional)|lenador|woodchop|rotacion explosiva|remate en sombra/.test(n)) return "cada lado";
   return "";
 }
 const sideTag = (name, dose) => { const t = sideOf(name, dose); return t ? ` <small class="side">${t}</small>` : ""; };
@@ -562,10 +562,39 @@ function personalFor(a, prog) {
   return out;
 }
 // Ejercicio de una sesión tras aplicar lesión y retoques del entrenador. Devuelve null si se quita.
+// Sin golpear el suelo ni la pared: los slams y lanzamientos de balón medicinal se cambian por gestos parecidos
+// (misma potencia de cadera y tronco que el golpe de pádel). Las estaciones de HYROX y los WOD no se tocan.
+const NOIMP = [
+  [/slam lateral/, "Leñador de arriba abajo con banda", "De arriba, por encima del hombro, a la cadera contraria. Rápido y alterna lados.", "leñador de arriba abajo con banda elástica"],
+  [/slam/, "Leñador de arriba abajo en polea", "Explosivo, de arriba a la cadera contraria girando la cadera. Como el slam, sin soltar nada.", "leñador polea alta a baja explosivo"],
+  [/reves/, "Rotación explosiva con landmine (revés)", "Gesto de revés: primero la cadera y después los brazos.", "landmine rotation explosiva"],
+  [/lanzamiento lateral|lanzamiento rotacional lateral/, "Rotación explosiva con landmine", "Gira la cadera como en el drive o el revés: rápido y controlando la vuelta.", "landmine rotation explosiva"],
+  [/por encima de la cabeza|remate/, "Empuje landmine explosivo a un brazo", "Empuja desde la pierna y la cadera, como en el remate.", "landmine push press un brazo"],
+  [/scoop|rotacional frontal|de abajo arriba/, "Leñador de abajo arriba en polea", "De la cadera a por encima del hombro contrario, con giro y rápido.", "leñador polea baja a alta explosivo"],
+  [/pecho/, "Puñetazo con landmine", "Empuje rápido a un brazo girando la cadera.", "landmine punch"],
+  [/lanzamiento|balon medicinal/, "Rotación explosiva con landmine", "Gira la cadera como en el drive o el revés: rápido y controlando la vuelta.", "landmine rotation explosiva"],
+];
+function noImpact(e, prog) {
+  const n = plain(e[0]);
+  if (/^(wod|amrap|emom|for time)|[+,]/.test(n)) return null;
+  if (/wall ball/.test(n)) return prog === 2 ? null : ["Thruster con mancuernas", "Sentadilla y empuje arriba en un solo gesto.", e[2], "thruster mancuernas técnica"];
+  if (!/slam|lanzamiento|balon medicinal|scoop/.test(n)) return null;
+  if ([3, 5].includes(prog)) {   // en casa: con banda elástica
+    const h = /slam/.test(n) ? ["Leñador de arriba abajo con banda", "De arriba, por encima del hombro, a la cadera contraria. Rápido.", "leñador de arriba abajo con banda elástica"]
+      : /por encima de la cabeza|remate/.test(n) ? ["Remate en sombra con banda elástica", "El gesto del remate con la banda, rápido.", "remate con banda elástica"]
+      : /scoop|rotacional frontal|de abajo arriba/.test(n) ? ["Leñador de abajo arriba con banda", "De la cadera a por encima del hombro contrario, con giro.", "leñador de abajo arriba con banda elástica"]
+      : /pecho/.test(n) ? ["Press de pecho explosivo con banda", "Banda a la espalda, empuja rápido al frente.", "press de pecho con banda elástica explosivo"]
+      : ["Rotación explosiva con banda", "Banda a la altura del pecho: gira la cadera rápido, como en el drive.", "rotación con banda elástica explosiva"];
+    return [h[0], h[1], e[2], h[2]];
+  }
+  const m = NOIMP.find(([re]) => re.test(n));
+  return m ? [m[1], m[2], e[2], m[3]] : null;
+}
 function personalEx(pz, dayKey, v, i, e, used) {
   const sw = pz.swaps[`${dayKey}|${v}|${i}`];
   if (sw?.skip) return null;
   if (sw?.n) return { e: [sw.n, sw.c || "", e[2], sw.v || sw.n], tag: "Cambiado por tu entrenador" };
+  const ni = noImpact(e, pz.prog); if (ni) e = ni;
   const name = plain(e[0]);
   for (const z of pz.zones || []) for (const [re, alt] of INJ_RULES[z]) {
     if (!re.test(name)) continue;
@@ -973,14 +1002,15 @@ const FAMILIES = [
     Salto lateral al cajón|Sube de lado, baja andando.
     Saltos laterales a dos pies sobre línea|Rápidos y cortos.
     Salto lateral con rebote|Salta, frena y vuelve sin pausa.`) },
-  { re: /lanzamiento|slam/, ctx: "gym", pool: VX(`
-    Lanzamiento lateral balón medicinal|Contra la pared, gira la cadera.
-    Lanzamiento por encima de la cabeza|Como un remate, contra la pared o el suelo.
-    Lanzamiento rotacional frontal (scoop toss)|De abajo arriba con giro.
-    Lanzamiento de pecho con balón medicinal|Explosivo al frente.
-    Slam con balón medicinal|Arriba del todo y al suelo con fuerza.
-    Slam lateral|Lanza al suelo a un lado, alterna.
-    Lanzamiento de revés con balón medicinal|Gesto de revés, cadera primero.`) },
+  { re: /lanzamiento|slam|scoop/, ctx: "gym", pool: VX(`
+    Rotación explosiva con landmine|Gira la cadera como en el drive o el revés.
+    Leñador de arriba abajo en polea|Explosivo, de arriba a la cadera contraria.
+    Leñador de abajo arriba en polea|De la cadera a por encima del hombro, con giro.
+    Empuje landmine explosivo a un brazo|Desde la pierna y la cadera, como el remate.
+    Puñetazo con landmine|Empuje rápido a un brazo girando la cadera.
+    Jalón explosivo de pie con brazos estirados|Polea alta o banda: de arriba a los muslos, rápido.
+    Leñador horizontal explosivo con banda|A la altura del pecho, la cadera primero.
+    Remate en sombra con banda elástica|El gesto del remate con resistencia, rápido.`) },
   { re: /sprint|salida de reaccion|salida hacia atras|salida en caida/, ctx: "gym", pool: VX(`
     Sprint 5 m desde split-step|Split-step y sal explosivo.
     Sprint 10 m reactivo|Sal a la señal del compañero.
@@ -1041,6 +1071,7 @@ function famOf(name, prog) {
   if (prog === 2 && /skierg|remo ergometro|wall ball|sled|burpee|^carrera|zancadas con saco|farmer|bici de aire|progresivos/.test(n)) return null; // estaciones HYROX: siempre igual
   if (prog === 8 && /farmer|yoke|atlas|piedra|saco|log |tronco|eje|neumatico|trineo|arrastre|viking|zercher|cuerda|sosten|pinch|kroc|carry/.test(n)) return null; // strongman: eventos e implementos siempre iguales
   if (prog === 5 && /suelo pelvico|respiracion|exhalacion|toques de talon|dead bug|bird dog|plancha/.test(n)) return null; // post parto: el core se progresa, no se cambia
+  if (ctx === "gym" && /^(lenador de (arriba|abajo)|lenador horizontal explosivo|rotacion explosiva con landmine|empuje landmine explosivo|punetazo con landmine|jalon explosivo de pie|remate en sombra)/.test(n)) return FAMILIES.find((f) => f.re.test("slam")) || null;
   return FAMILIES.find((f) => (f.ctx === ctx || f.ctx === "any") && !(f.noProg || []).includes(prog) && f.re.test(n)) || null;
 }
 // Ejercicio de la semana w para la rutina V de una sesión. Devuelve el ejercicio [nombre, pista, unidad, vídeo].
@@ -1217,11 +1248,11 @@ const ISO_DOSE = { // por fase: [normal, post parto]
 // Pádel · día de Fuerza: 2 ejercicios explosivos cortos antes de la fuerza pesada (lo rápido, primero)
 const ACTIV = [
   ["Salto vertical con contramovimiento", "Máxima altura, aterriza suave.", "3–4 saltos", "salto vertical contramovimiento"],
-  ["Lanzamiento lateral balón medicinal", "Gira la cadera como en el drive o el revés.", "3–4 por lado", "lanzamiento lateral balón medicinal"],
+  ["Rotación explosiva con landmine", "Gira la cadera como en el drive o el revés.", "3–4 por lado", "landmine rotation explosiva"],
   ["Salto horizontal y estabiliza", "Lo más lejos posible y aguanta 2 s.", "3 saltos", "broad jump estabiliza"],
-  ["Lanzamiento por encima de la cabeza", "Como un remate, contra la pared o el suelo.", "4 lanzamientos", "lanzamiento balón medicinal por encima de la cabeza"],
+  ["Empuje landmine explosivo a un brazo", "Desde la pierna y la cadera, como el remate.", "3–4 por brazo", "landmine push press un brazo"],
   ["Skater jumps (salto lateral)", "Salta de lado y frena en una pierna.", "3 por lado", "skater jumps técnica"],
-  ["Slam con balón medicinal", "Explosivo, de arriba al suelo.", "4 slams", "slam balón medicinal"],
+  ["Leñador de arriba abajo en polea", "Explosivo, de arriba a la cadera contraria. Como el slam, sin soltar.", "4 por lado", "leñador polea alta a baja explosivo"],
 ];
 function activHTML(pz, w) {
   const a = ACTIV[(w * 2) % ACTIV.length], b = ACTIV[(w * 2 + 1) % ACTIV.length], used = new Set();
