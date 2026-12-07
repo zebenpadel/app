@@ -1429,6 +1429,8 @@ function renderPlanCore() {
       <div class="note">${esc(d.note)}</div>
       <div class="done-row">${addonRender ? `<span class="pill">🏃 Sesión de carrera</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
   }).join("");
+  const wpC = effWP(who, true), compOn = week === curW && !addonRender && (wpC.comp || []).length > 0;
+  const daysOut = compOn ? compWeekHTML(who, other, wpC, week, row) : days;
   const lastA = me.is_admin && !other ? lastViewed : null;
   const progPick = me.is_admin && !other ? `<div class="chips" style="margin-top:10px">${Object.entries(PROGRAMS).map(([id, n]) => `<button class="chip" data-plan-prog="${id}" aria-pressed="${+id === planProg}">${esc(n)}</button>`).join("")}</div>${lastA ? `<button class="btn ghost sm" style="margin-top:10px" data-plan-ath="${esc(lastA.id)}">Ver el plan de ${esc(lastA.name)}</button>` : ""}` : "";
   $("#app").innerHTML = `
@@ -1441,16 +1443,16 @@ function renderPlanCore() {
     <div class="weeks">${Array.from({ length: 8 }, (_, i) => { const w = i + 1; return `<button class="wk" aria-pressed="${w === week}" data-w="${w}" aria-label="Semana ${wkLabel(w)}">${wkLabel(w)}<small>${((sw) => `${sw.filter((d) => D[w + "-" + d.key]).length}/${sw.length}`)(sessionsFor(P, who, w))}</small></button>`; }).join("")}</div>
     <div class="phase"><div class="label">Semana ${wkLabel(week)} · ${esc(LV[level])}</div><b>${esc(P.phases[p].name)} · ${esc(P.variants?.[VAR(week)] || "Rutina " + VAR(week))}</b><div class="muted" style="font-size:14px">${esc(P.phases[p].txt)}</div>${anyPct ? `<div style="font-size:13px;margin-top:8px"><span class="pct">% </span> Carga en % de tu máximo (1RM): el peso que podrías levantar 1 sola vez. Si no lo sabes, elige un peso con el que te sobren las repeticiones que marca el RPE/RIR.</div>` : ""}</div>
     ${pz.notes.length ? `<div class="panel" style="margin-top:14px"><h3>Plan adaptado a ti</h3><ul style="margin:8px 0 0;padding-left:18px;font-size:14px">${pz.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
-    ${planned ? `<h2>Día</h2>${dowPick}` : ""}
-    ${restCard}
-    ${visibleDays.length ? `<h2>Calentamiento</h2>
+    ${planned && !compOn ? `<h2>Día</h2>${dowPick}` : ""}
+    ${compOn ? "" : restCard}
+    ${visibleDays.length || compOn ? `<h2>Calentamiento</h2>
     <div class="day" style="--c:var(--ball-deep)">
       <div class="day-head"><div><div class="label">Antes de cada sesión · ${P.ankle?.length ? "15–20" : "10–15"} min</div><h3>${esc(P.warmTitle || "Foam roller + movilidad")}</h3></div><div class="dose">Ritmo<br>lento</div></div>
       ${P.warm?.length ? `<div class="sec">${esc(WS[0])}</div>${P.warm.map(row).join("")}` : ""}${P.ankle?.length ? `<div class="sec">${esc(WS[1])}</div>${P.ankle.map(row).join("")}` : ""}${P.mov?.length ? `<div class="sec">${esc(WS[2])}</div>${P.mov.map(row).join("")}` : ""}
       <div class="note">${esc(P.warmNote || "Rueda despacio (unos 2–3 cm por segundo) y para 10–20 s en los puntos cargados. Evita rodar sobre articulaciones y zona lumbar. Un tobillo con buena dorsiflexión frena mejor en las salidas laterales y protege rodilla y tendón de Aquiles. Deja al menos 48 h entre la sesión de explosividad y un partido de competición.")}</div>
     </div>
     ${runGoalHTML(who, week, level)}
-    <h2>${showAllDays || !planned ? "Sesiones" : "Tu sesión"}</h2>${days}` : ""}${hasComp() ? `<div class="banner" style="margin-top:18px">¿Semana de partidos o día de competición? Lo tienes en la pestaña <button class="linkbtn" data-tab="competicion">Competición</button>.</div>` : ""}
+    <h2>${compOn ? "Semana de competición" : showAllDays || !planned ? "Sesiones" : "Tu sesión"}</h2>${daysOut}` : ""}${hasComp() ? `<div class="banner" style="margin-top:18px">¿Semana de partidos o día de competición? Lo tienes en la pestaña <button class="linkbtn" data-tab="competicion">Competición</button>.</div>` : ""}
     <h2>${planProg === 1 ? "Tu nivel" : "Tu experiencia"}</h2>
     <div class="phase"><b>${esc(planProg === 1 ? LV[level] : LEVEL_TEXT[LV[level]] || LV[level])}</b><div class="muted" style="font-size:14px">${me.is_admin ? "Como entrenador puedes cambiarlo en Perfil para ver otros niveles." : "Si crees que no es el tuyo, cámbialo en Perfil o coméntalo con Zeben."}</div></div>`;
   exChecks();
@@ -1460,7 +1462,7 @@ function renderPlanCore() {
 function renderCompetition() {
   if (!P) { $("#app").innerHTML = lockedCard(); return; }
   const progPick = me.is_admin ? `<div class="chips" style="margin-top:14px">${Object.entries(PROGRAMS).map(([id, n]) => `<button class="chip" data-comp-prog="${id}" aria-pressed="${+id === planProg}">${esc(n)}</button>`).join("")}</div>` : "";
-  const body = competitionHTML(exRow) + matchdayHTML(exRow);
+  const body = competitionHTML(niRow(exRow, planProg)) + matchdayHTML(niRow(exRow, planProg));
   $("#app").innerHTML = `${progPick}${body || `<div class="empty" style="margin-top:24px"><b>Este programa no tiene sesiones de competición.</b>${me.is_admin ? "<br>Puedes crearlas en Editar plan." : ""}</div>`}`;
 }
 
@@ -1612,7 +1614,9 @@ function readWeek() {
   document.querySelectorAll(".f-fdia:checked").forEach((x) => { fis[x.value] = HHMM(document.querySelector(`.f-fh[data-day="${x.value}"]`)?.value); });
   document.querySelectorAll(".f-pdia:checked").forEach((x) => { const t = document.querySelector(`.f-pt[data-day="${x.value}"]`)?.value;
     pad[x.value] = { t: t === "tecnico" || t === "intenso" ? t : "", h: HHMM(document.querySelector(`.f-ph[data-day="${x.value}"]`)?.value) }; });
-  const out = { fis, pad }; if (Object.keys(run).length) out.run = run; return out;
+  const out = { fis, pad }; if (Object.keys(run).length) out.run = run;
+  if ($("#f-comp")?.checked) { const c = [...document.querySelectorAll(".f-cdia:checked")].map((x) => +x.value).sort((a, b) => a - b); if (c.length) out.comp = c; }
+  return out;
 }
 document.addEventListener("change", (e) => {
   if (e.target.classList?.contains("f-fdia") || e.target.classList?.contains("f-pdia") || e.target.classList?.contains("f-rdia")) {
@@ -1621,6 +1625,10 @@ document.addEventListener("change", (e) => {
     const fr = $("#f-fis-rows"); if (fr) fr.innerHTML = fisRows(w.fis);
     const pr = $("#f-pad-rows"); if (pr) pr.innerHTML = padRows(w.pad);
     if (e.target.classList.contains("f-pdia") && e.target.checked && $("#f-nopadel")) $("#f-nopadel").checked = false;
+  }
+  if (e.target.id === "f-comp") {
+    const bx = $("#f-comp-box"); if (bx) bx.hidden = !e.target.checked;
+    const lb = $("#f-fis-lbl"); if (lb && e.target.checked) lb.textContent = "¿Qué días puedes entrenar físico esta semana? Marca los días y la hora";
   }
   if (e.target.id === "f-nopadel" && e.target.checked) { document.querySelectorAll(".f-pdia:checked").forEach((x) => (x.checked = false)); const pr = $("#f-pad-rows"); if (pr) pr.innerHTML = ""; }
 });
@@ -1869,15 +1877,16 @@ function pruneWeeks(weeks) {
 }
 function effWP(who, isCur) {
   const b = who?.week_plan || {}, ov = isCur ? b.weeks?.[mondayISO()] : null;
-  return ov ? { fis: ov.fis || {}, pad: ov.pad || {}, run: ov.run || {}, thisWeek: true } : { fis: b.fis || {}, pad: b.pad || {}, run: b.run || {} };
+  return ov ? { fis: ov.fis || {}, pad: ov.pad || {}, run: ov.run || {}, comp: Array.isArray(ov.comp) ? ov.comp : [], thisWeek: true } : { fis: b.fis || {}, pad: b.pad || {}, run: b.run || {}, comp: [] };
 }
 let wkEdit = false;
 function weekSummary(wp, autoRun) {
-  const out = [], run = Object.keys(wp.run || {}).length ? wp.run : autoRun || {};
+  const out = [], run = (wp.comp || []).length ? {} : Object.keys(wp.run || {}).length ? wp.run : autoRun || {};
   for (let i = 0; i < 7; i++) {
-    const f = wp.fis && i in wp.fis, p = wp.pad && wp.pad[i], r = i in run; if (!f && !p && !r) continue;
+    const f = wp.fis && i in wp.fis, p = wp.pad && wp.pad[i], r = i in run, c = (wp.comp || []).includes(i); if (!f && !p && !r && !c) continue;
     const parts = [];
-    if (f && !r) parts.push(`Físico${wp.fis[i] ? ` ${esc(wp.fis[i])} h` : ""}`);
+    if (c) parts.push(`<b style="color:var(--danger)">🏆 Competición</b>`);
+    if (f && !r && !c) parts.push(`Físico${wp.fis[i] ? ` ${esc(wp.fis[i])} h` : ""}`);
     if (r) parts.push(`🏃 Carrera${run[i] ? ` ${esc(run[i])} h` : ""}`);
     if (p) parts.push(`Pádel ${p.t === "intenso" ? `<b style="color:var(--danger)">intenso</b>` : p.t === "tecnico" ? "<b>técnico</b>" : ""}${p.h ? ` ${esc(p.h)} h` : ""}`);
     out.push(`<div class="row" style="justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line)"><b style="min-width:84px">${DOW[i]}</b><span style="text-align:right">${parts.join(" · ")}</span></div>`);
@@ -1895,20 +1904,26 @@ function myWeekPanel(who, other, curW) {
   const sub = `<p class="muted" style="font-size:13px;margin:4px 0 0">${wp.thisWeek ? (other ? "Cambiada para esta semana." : "Cambiada para esta semana.") : has ? (other ? "Su semana habitual (no la ha cambiado esta semana)." : "Tu semana habitual. Si esta semana es distinta, cámbiala.") : (other ? "Todavía no ha puesto sus días." : "Pon tus días de esta semana para colocar bien tu plan.")} Se aplica a la semana ${wkLabel(curW)} del plan.</p>`;
   const monday = todayDow() === 0 && !wp.thisWeek;
   if (!wkEdit) return `<div class="panel" style="margin-top:14px${monday ? ";border:2px solid var(--ball-deep)" : ""}">${monday ? `<div class="label" style="color:var(--ball-deep)">Es lunes · revisa ${other ? "su" : "tu"} semana</div>` : ""}${head}${sub}
+    ${(wp.comp || []).length ? `<div class="label" style="color:var(--danger);margin-top:8px">🏆 Semana de competición</div>` : ""}
     <div style="margin-top:8px;font-size:15px">${weekSummary(wp, autoRun)}</div>${ad ? `<p class="muted" style="font-size:13px;margin:6px 0 0">🏃 Carrera ${km}: después de 2 días seguidos de físico, el 3.º es carrera; el sábado también.</p>` : ""}
     <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn sm" data-wkedit="1">${other ? (has ? "Cambiar su semana" : "Poner sus días de esta semana") : has ? "Cambiar mi semana" : "Poner mis días"}</button>${wp.thisWeek ? `<button class="btn ghost sm" data-wkreset="1">${other ? "Volver a su semana habitual" : "Volver a mi semana habitual"}</button>` : ""}</div></div>`;
   const chips = (cls, has2) => `<span class="pick days" style="margin-top:6px">${DOW_SHORT.map((d, i) => `<label class="pick-i"><input type="checkbox" class="${cls}" value="${i}" ${has2(i) ? "checked" : ""}> ${d}</label>`).join("")}</span>`;
+  const compOn = (wp.comp || []).length > 0;
   return `<div class="panel" style="margin-top:14px">${head}
-    <div class="field full" style="margin-top:10px"><span class="label">${ad ? "Días de entreno (físico y carrera) y hora" : "Días de físico y hora"}</span>${chips("f-fdia", (i) => i in wp.fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(wp.fis)}</div></div>
+    <label class="pick-i comp-tg" style="margin-top:10px"><input type="checkbox" id="f-comp" ${compOn ? "checked" : ""}> 🏆 Esta semana ${other ? "tiene" : "tengo"} competición</label>
+    <div class="field full" id="f-comp-box" style="margin-top:10px" ${compOn ? "" : "hidden"}><span class="label">¿Qué días ${other ? "compite" : "compites"}? (días de partido de la competición)</span>${chips("f-cdia", (i) => (wp.comp || []).includes(i))}
+      <span class="muted" style="display:block;font-size:13px;margin-top:8px">Abajo marca los días que ${other ? "puede" : "puedes"} entrenar físico. Esa semana el plan cambia: sesiones cortas para llegar fresco, activación antes de competir y recuperación después.</span></div>
+    <div class="field full" style="margin-top:10px"><span class="label" id="f-fis-lbl">${compOn ? `¿Qué días ${other ? "puede" : "puedes"} entrenar físico esta semana? Marca los días y la hora` : ad ? "Días de entreno (físico y carrera) y hora" : "Días de físico y hora"}</span>${chips("f-fdia", (i) => i in wp.fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(wp.fis)}</div></div>
     ${padel ? `<div class="field full" style="margin-top:12px"><span class="label">Días de pádel: tipo de partido y hora</span>${chips("f-pdia", (i) => i in wp.pad)}<div class="wk-rows" id="f-pad-rows">${padRows(wp.pad)}</div>
       <span class="muted" style="display:block;font-size:13px;margin-top:8px"><b>Técnico:</b> clase, entreno o partido suave. <b>Intenso:</b> partido de competición o muy exigente.</span></div>` : ""}
-    ${ad ? `<p class="muted" style="font-size:13px;margin:8px 0 0">🏃 Marca todos tus días de entreno. Después de 2 días seguidos de físico, el 3.º será carrera ${km}; el sábado también.</p>` : ""}
+    ${ad && !compOn ? `<p class="muted" style="font-size:13px;margin:8px 0 0">🏃 Marca todos tus días de entreno. Después de 2 días seguidos de físico, el 3.º será carrera ${km}; el sábado también.</p>` : ""}
     <div class="row" style="margin-top:14px;gap:8px"><button class="btn" data-wksave="1">Guardar esta semana</button><button class="btn ghost" data-wkcancel="1">Cancelar</button></div>
     <p class="muted" style="font-size:13px;margin:8px 0 0">${other ? "Solo cambia esta semana. Su semana habitual se cambia en su ficha → Editar datos." : "Solo cambia esta semana. Tu semana habitual sigue en Perfil → Mis datos."}</p></div>`;
 }
 async function saveMyWeek(reset) {
   const who = me.is_admin && viewAs ? viewAs : me;
   const base = who.week_plan || {}, weeks = { ...(base.weeks || {}) }, mon = mondayISO();
+  if (!reset && $("#f-comp")?.checked && !document.querySelector(".f-cdia:checked")) throw new Error("Marca qué días compites");
   if (reset) delete weeks[mon]; else weeks[mon] = readWeek();
   const plan = { fis: base.fis || {}, pad: base.pad || {} }; if (base.run) plan.run = base.run; const pw = pruneWeeks(weeks); if (Object.keys(pw).length) plan.weeks = pw;
   await rpc("save_week_plan", { p_user: who.id, p_plan: plan });
@@ -2865,6 +2880,7 @@ document.addEventListener("click", async (e) => {
 //  VÍDEO PROPIO (solo el entrenador): pegar el enlace de un vídeo para un ejercicio
 // =====================================================================
 (() => { const st = document.createElement("style"); st.textContent = `
+.comp-tg{border-color:var(--danger)}.pick-i.comp-tg:has(input:checked){background:var(--danger);border-color:var(--danger);color:#fff}
 .ex-ck{grid-column:1/-1;justify-self:start;margin-top:10px;border:2px solid var(--line);background:transparent;color:var(--fg);border-radius:999px;padding:8px 16px;font:800 14px var(--body);cursor:pointer;min-height:40px}
 .ex.ck-on{background:color-mix(in srgb,var(--pelota) 18%,transparent)}.ex.ck-on .n::before{content:"✓ ";color:var(--ball-deep)}
 .ex-ck.ro{cursor:default;display:inline-block}.ex-ck.ro.off{color:var(--muted);border-style:dashed}
@@ -2939,6 +2955,86 @@ function runGoalHTML(who, week, lv) {
   const ctl = runTestKm(km, 4, lv);
   const now = week === 8 ? `<b>¡Esta semana corres tus ${km} km!</b> ` : week === 4 ? `<b>Esta semana tienes la prueba de ${ctl} km.</b> ` : "";
   return `<div class="banner" style="margin-top:18px;border-left:4px solid var(--ball)">🏁 ${now}<b>Cuándo corres los ${km} km:</b> prueba de control de ${ctl} km en la <b>semana 4A</b> y los <b>${km} km completos en la semana 4B</b> (la última del plan). Las dos van el día de la tirada larga. Hasta entonces, las series, la tirada larga y la fuerza te preparan para llegar.</div>`;
+}
+
+// =====================================================================
+//  SEMANA DE COMPETICIÓN (la marca el atleta o el entrenador en "Tu semana")
+//  Días de competición + días que puede entrenar físico → sesiones cortas para llegar fresco.
+//  Usa las sesiones de competición del programa (Editar plan) y, si no tiene, unas genéricas.
+// =====================================================================
+const GEN_COMP = {
+  sessions: [
+    { label: "Sesión 1 · 3–4 días antes · 35–40 min", title: "Fuerza de mantenimiento", blocks: [
+      { sec: "Calentamiento", rows: [["Movilidad de cadera y hombros", "5 min", "movilidad cadera hombros calentamiento", "Suave, sin prisa."], ["Saltitos suaves en el sitio", "2 × 20 s", "saltos suaves calentamiento", ""]] },
+      { sec: "Parte principal", rows: [["Sentadilla goblet", "3 × 5", "sentadilla goblet", "Peso que podrías mover 8 veces. Sin llegar al fallo."], ["Peso muerto rumano con mancuernas", "3 × 6", "peso muerto rumano mancuernas", "Espalda neutra, controla la bajada."],
+        ["Remo con mancuerna a una mano", "3 × 8", "remo mancuerna una mano", ""], ["Flexiones", "3 × 8", "flexiones técnica", "Cuerpo en línea."], ["Salto al cajón", "3 × 3", "salto al cajón", "Máxima intención y aterriza suave. Descansa bien entre series."]] }],
+      note: "Volumen bajo: mantienes la fuerza sin cansarte. Termina con la sensación de que podrías hacer más." },
+    { label: "Sesión 2 · 1–2 días antes · 20–25 min", title: "Activación pre-competición", blocks: [
+      { sec: "Calentamiento", rows: [["Trote suave o bici", "5 min", "trote suave calentamiento", ""], ["Skipping y talones al glúteo", "2 × 15 m", "skipping técnica carrera", ""]] },
+      { sec: "Chispa", rows: [["Sprint corto", "4 × 10 m", "sprint 10 metros", "Rápido y relajado. Vuelve andando."], ["Desplazamiento lateral rápido", "3 × 6 m por lado", "desplazamiento lateral pádel", ""],
+        ["Salto vertical", "2 × 3", "salto vertical técnica", "Pocas repeticiones, muy explosivas."], ["Split-step y salida en 2 pasos", "3 × 4", "split step pádel", "Reacciona rápido."]] }],
+      note: "Corta y rápida: despierta el cuerpo sin cansarlo. Nada de llegar con las piernas cargadas." }],
+  matchday: { label: "Antes de competir · 15–20 min", title: "Activación antes de competir", blocks: [
+    { sec: "Movilidad", rows: [["Movilidad dinámica de piernas y hombros", "5 min", "movilidad dinámica calentamiento", ""]] },
+    { sec: "Activación", rows: [["Desplazamientos laterales y frontales", "2 × 20 s", "desplazamientos pádel calentamiento", ""], ["Sprints cortos progresivos", "3 × 5 m", "sprint corto aceleración", ""], ["Saltitos de tobillo", "2 × 10", "saltos de tobillo pogo", ""]] }],
+    note: "Hazla justo antes de competir. Entre partidos, mantente en movimiento y bebe agua." },
+  rec: { title: "Recuperación activa", label: "Después de competir · 20–30 min", blocks: [
+    { sec: "Soltar piernas", rows: [["Bici suave o caminar", "15 min", "bici estática suave", "Muy cómodo, sin cansarte."], ["Foam roller de piernas y espalda", "5 min", "foam roller piernas", ""], ["Movilidad de cadera, tobillo y hombro", "5 min", "movilidad cadera tobillo hombro", ""]] }],
+    note: "Solo para soltar y recuperar. Si estás muy cargado, cámbiala por un paseo." },
+  light: { title: "Movilidad y trabajo suave", label: "Lejos de la competición · 25–30 min", blocks: [
+    { sec: "Suave", rows: [["Bici o trote muy suave", "10–15 min", "trote suave", ""], ["Movilidad de cadera, tobillo y hombro", "5 min", "movilidad cadera tobillo hombro", ""], ["Core: plancha frontal", "3 × 30 s", "plancha frontal técnica", ""], ["Puente de glúteo", "3 × 10", "puente de glúteo", ""]] }],
+    note: "Te mueves sin cargar: la semana va de llegar fresco." },
+};
+// Fila sin golpear el suelo ni la pared (cambia slams y lanzamientos también aquí)
+const niRow = (rf, prog) => (w) => { const ni = noImpact([w[0], w[3] || "", w[1], w[2]], prog); return rf(ni ? [ni[0], w[1], ni[3], ni[1]] : w); };
+function compPlan(wp, P0) {
+  const comp = [...new Set((wp.comp || []).map(Number))].filter((d) => d >= 0 && d < 7).sort((a, b) => a - b);
+  if (!comp.length) return null;
+  const first = comp[0];
+  const fis = Object.keys(wp.fis || {}).map(Number).filter((d) => !comp.includes(d)).sort((a, b) => a - b);
+  const S = P0?.competition?.sessions?.length ? P0.competition.sessions : GEN_COMP.sessions;
+  const rng = (s, i) => {
+    const m = String(s.label || "").match(/(\d+)\s*(?:[–-]\s*(\d+))?\s*d[ií]as?\s+antes/i); if (m) return [+m[1], +(m[2] || m[1])];
+    if (/(d[ií]a antes|v[ií]spera)/i.test(s.label || "")) return [1, 1];
+    return [S.length - i, S.length - i];
+  };
+  const before = fis.filter((d) => d < first), pairs = [];
+  S.forEach((s, i) => { const [lo, hi] = rng(s, i); before.forEach((d) => { const dist = first - d; pairs.push([dist < lo ? lo - dist : dist > hi ? dist - hi : 0, i, d]); }); });
+  pairs.sort((a, b) => a[0] - b[0] || b[2] - a[2]);
+  const uS = new Set(), uD = new Set();
+  for (const [pen, i, d] of pairs) { if (pen > 2 || uS.has(i) || uD.has(d)) continue; uS.add(i); uD.add(d); }
+  const dd = [...uD].sort((a, b) => a - b), ss = [...uS].sort((a, b) => a - b), out = {};
+  dd.forEach((d, j) => (out[d] = { t: "s", s: S[ss[j]] }));
+  fis.forEach((d) => {   // días sin sesión asignada: lejos = fuerza de mantenimiento, medio = suave, cerca = activación, después = recuperación
+    if (out[d]) return; const dist = first - d;
+    out[d] = d > first ? { t: "rec", s: GEN_COMP.rec } : dist >= 5 ? { t: "s", s: S[0] } : dist >= 3 ? { t: "light", s: GEN_COMP.light } : { t: "act", s: S[S.length - 1] };
+  });
+  const M = P0?.matchday?.blocks?.length ? P0.matchday : GEN_COMP.matchday;
+  comp.forEach((d) => (out[d] = { t: "match", s: M }));
+  return { comp, first, days: out };
+}
+function compWeekHTML(who, other, wp, week, rowF) {
+  const cp = compPlan(wp, P); if (!cp) return "";
+  const row = niRow(rowF, planProg), names = cp.comp.map((d) => DOW[d]);
+  const list = names.length > 1 ? names.slice(0, -1).join(", ") + " y " + names[names.length - 1] : names[0];
+  const ck = (d, t) => ` data-ck="${esc(`${who.id}|${planProg}|${week}|comp-${d}-${t}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`;
+  const hora = (d, t) => { const h = t === "match" ? wp.pad?.[d]?.h : wp.fis?.[d]; return h ? ` · ${esc(h)} h` : ""; };
+  const tag = { s: ["Semana de", "competición"], act: ["Semana de", "competición"], light: ["Semana de", "competición"], rec: ["Después de", "competir"], match: ["Día de", "competición"] };
+  const cards = Object.keys(cp.days).map(Number).sort((a, b) => a - b).map((d) => {
+    const { t, s: x } = cp.days[d], dist = cp.first - d;
+    let lbl = String(x.label || "").replace(/^Sesión \d+\s*·\s*/i, "");
+    if (t !== "match") {   // días que faltan de verdad, no el rango del programa
+      lbl = lbl.replace(/^(\d+\s*(?:[–-]\s*\d+)?\s*d[ií]as?\s+antes|d[ií]a antes|v[ií]spera|lejos de la competición|después de competir)\s*·?\s*/i, "");
+      lbl = (dist > 0 ? (dist === 1 ? "Víspera de competir" : `A ${dist} días de competir`) : "Después de competir") + (lbl ? ` · ${lbl}` : "");
+    }
+    return `<article class="day"${ck(d, t)} style="--c:var(${t === "match" ? "--danger" : t === "rec" || t === "light" ? "--f-agil" : "--f-fuerza"})">
+      <div class="day-head"><div><div class="label">${t === "match" ? "🏆 " : ""}${DOW[d]}${hora(d, t)}${lbl ? ` · ${esc(lbl)}` : ""}</div><h3>${esc(t === "match" ? `Competición · ${x.title}` : x.title)}</h3></div><div class="dose">${tag[t][0]}<br>${tag[t][1]}</div></div>
+      ${(x.blocks || []).map((b) => `<div class="sec">${esc(b.sec)}</div>${(b.rows || []).map(row).join("")}`).join("")}
+      ${x.note ? `<div class="note">${esc(x.note)}</div>` : ""}</article>`;
+  }).join("");
+  const noFis = !Object.keys(wp.fis || {}).some((d) => !cp.comp.includes(+d));
+  return `<div class="banner" style="margin-top:14px;border-left:4px solid var(--danger)">🏆 <b>Semana de competición: ${esc(list)}.</b> Esta semana ${other ? "su" : "tu"} plan cambia: sesiones cortas para llegar fresco${cp.first < 6 ? " y recuperación después" : ""}. La semana que viene vuelve el plan normal.</div>
+    ${noFis ? `<p class="muted" style="font-size:14px;margin:10px 0 0">${other ? "No ha marcado" : "No has marcado"} días de físico esta semana: solo ${other ? "tiene" : "tienes"} la activación antes de competir.</p>` : ""}${cards}`;
 }
 
 // =====================================================================
