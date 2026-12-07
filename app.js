@@ -1278,9 +1278,9 @@ const swapCell = (orig, ms) => (curWho && me.is_admin && curOther ? coachTools(o
 // Quitar un ejercicio o dejarle una nota (solo el entrenador, para cada atleta). Se guarda junto a los cambios de ejercicio.
 const exGone = (o, who = curWho) => !!who?.my_swaps?.["~x:" + swapKeyOf(o)];
 const exNoteOf = (o, who = curWho) => { const v = who?.my_swaps?.["~n:" + swapKeyOf(o)]; return typeof v === "string" ? v : ""; };
-function coachTools(orig, ms) {
+function coachTools(orig, ms, noSwap) {
   const gone = exGone(orig), note = exNoteOf(orig);
-  return `<div class="ex-tools">${gone ? "" : swapBtn(orig, ms)}${gone ? "" : `<button type="button" class="vid-edit" data-exnote="${esc(orig)}" aria-label="Nota para este ejercicio">📝 ${note ? "Editar nota" : "Nota"}</button>`}<button type="button" class="vid-edit" data-exdel="${esc(orig)}" aria-label="${gone ? "Volver a poner este ejercicio" : "Quitar este ejercicio"}">${gone ? "↺ Volver a ponerlo" : "🗑 Quitar"}</button></div>`;
+  return `<div class="ex-tools">${gone || noSwap ? "" : swapBtn(orig, ms)}${gone ? "" : `<button type="button" class="vid-edit" data-exnote="${esc(orig)}" aria-label="Nota para este ejercicio">📝 ${note ? "Editar nota" : "Nota"}</button>`}<button type="button" class="vid-edit" data-exdel="${esc(orig)}" aria-label="${gone ? "Volver a poner este ejercicio" : "Quitar este ejercicio"}">${gone ? "↺ Volver a ponerlo" : "🗑 Quitar"}</button></div>`;
 }
 function exFin(orig, html) {
   const gone = exGone(orig), coach = me.is_admin && curOther;
@@ -3015,7 +3015,11 @@ function compPlan(wp, P0) {
 }
 function compWeekHTML(who, other, wp, week, rowF) {
   const cp = compPlan(wp, P); if (!cp) return "";
-  const row = niRow(rowF, planProg), names = cp.comp.map((d) => DOW[d]);
+  // Filas con nota y «Quitar» del entrenador (sin «Cambiar»: son sesiones de la semana de competición)
+  const row = (w) => { const ni = noImpact([w[0], w[3] || "", w[1], w[2]], planProg), ww = ni ? [ni[0], w[1], ni[3], ni[1]] : w;
+    let h = rowF(ww); if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], false, true) + "</div>");
+    return exFin(ww[0], h); };
+  const names = cp.comp.map((d) => DOW[d]);
   const list = names.length > 1 ? names.slice(0, -1).join(", ") + " y " + names[names.length - 1] : names[0];
   const ck = (d, t) => ` data-ck="${esc(`${who.id}|${planProg}|${week}|comp-${d}-${t}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`;
   const hora = (d, t) => { const h = t === "match" ? wp.pad?.[d]?.h : wp.fis?.[d]; return h ? ` · ${esc(h)} h` : ""; };
