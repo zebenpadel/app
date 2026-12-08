@@ -48,7 +48,7 @@ const VIDS = {}; let vidsState = 0;   // 0 sin cargar · 1 cargando · 2 cargado
 function videoUrl(q) {
   q = String(q || "");
   if (VIDS[q] && VID_OK.test(VIDS[q])) return VIDS[q];
-  if (/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(q)) return q;
+  if (VID_OK.test(q)) return q;   // enlace directo (también el de un ejercicio personalizado)
   return "https://www.youtube.com/results?search_query=" + encodeURIComponent(q);
 }
 const vid = (q) => `<a class="vid" data-q="${esc(String(q || ""))}" href="${esc(videoUrl(q))}" target="_blank" rel="noopener noreferrer">▶ Ver vídeo${VIDS[String(q || "")] && me?.is_admin ? " ★" : ""}</a>${me?.is_admin ? `<button type="button" class="vid-edit" data-vedit="${esc(String(q || ""))}" aria-label="Poner mi vídeo para este ejercicio">✏️ Mi vídeo</button>` : ""}`;
@@ -1272,7 +1272,7 @@ let curWho = null, curOther = false;
 // Cambio elegido por el atleta en una fila de isometría o activación
 function swapRow(e, tag) {
   const ms = mySwapOf(curWho, e[0]);
-  return ms ? { e: [ms.n, ms.c || "", e[2], ms.n], tag: `Cambiado por ${curOther ? "ti" : "tu entrenador"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
+  return ms ? { e: [ms.n, ms.c || "", e[2], ms.v || ms.n], tag: `Cambiado por ${curOther ? "ti" : "tu entrenador"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
 }
 const swapCell = (orig, ms) => (curWho && me.is_admin && curOther ? coachTools(orig, ms) : "");
 // Quitar un ejercicio o dejarle una nota (solo el entrenador, para cada atleta). Se guarda junto a los cambios de ejercicio.
@@ -1419,7 +1419,7 @@ function renderPlanCore() {
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
       ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }) => { const [main, extra] = doseAt(i);
         const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, e1[0]) : null;
-        const e = ms ? [ms.n, ms.c || "", e1[2], ms.n] : e1, tag = ms ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : t1;
+        const e = ms ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
         const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(e1[0])) ldList.push([e[0], main]); return exFin(e1[0], `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? coachTools(e1[0], !!ms) : ""}</div>`); }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
@@ -3183,12 +3183,12 @@ function swapOptions(name) {
   return pool.filter((x) => plain(x.n) !== plain(name) && !(planProg === 5 && x.no5) && !(planProg === 1 && /(salto|caida).*cajon/.test(plain(x.n)))).slice(0, 8);
 }
 function swapBtn(orig, swapped) {
-  if (!swapped && !swapOptions(orig).length) return "";
+  if (!swapped && !me?.is_admin && !swapOptions(orig).length) return "";   // el entrenador siempre puede poner uno personalizado
   return `<button type="button" class="vid-edit" data-swapex="${esc(orig)}" aria-label="Cambiar este ejercicio por otro">⇄ ${swapped ? "Cambiado" : "Cambiar"}</button>`;
 }
 const swRoot = document.createElement("div"); document.body.appendChild(swRoot);
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-swapex],[data-swpick],[data-swreset],[data-swclose]"); if (!b) return;
+  const b = e.target.closest("[data-swapex],[data-swpick],[data-swreset],[data-swclose],[data-swcustom]"); if (!b) return;
   const who = me.is_admin && viewAs && tab === "plan" ? viewAs : me;
   if (b.dataset.swclose) { swRoot.innerHTML = ""; return; }
   if (b.dataset.swapex != null) {
@@ -3197,7 +3197,25 @@ document.addEventListener("click", async (e) => {
       <h3 style="margin:0">Cambiar ejercicio</h3>
       <p class="muted" style="font-size:13px;margin:6px 0 10px">En el plan: <b>${esc(orig)}</b>. Elige otro que trabaja lo mismo (por ejemplo, si no tienes la máquina o te molesta). Se cambia en todas las semanas.</p>
       <div style="display:grid;gap:8px">${opts.map((o) => `<button class="btn ghost" style="text-align:left;white-space:normal;${cur && plain(cur.n) === plain(o.n) ? "border:2px solid var(--ball-deep)" : ""}" data-swpick="${esc(o.n)}" data-swc="${esc(o.c || "")}" data-orig="${esc(orig)}"><b>${esc(o.n)}</b><br><span class="muted" style="font-size:13px;font-weight:500">${esc(o.c || "")}</span></button>`).join("") || `<p class="muted">No hay alternativas para este ejercicio.</p>`}</div>
+      ${me.is_admin ? `<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
+        <h3 style="margin:0;font-size:16px">✍️ Ejercicio personalizado</h3>
+        <p class="muted" style="font-size:13px;margin:4px 0 8px">Escribe tú el ejercicio y, si quieres, pega el enlace del vídeo de ejemplo (YouTube, Instagram, TikTok, Vimeo o Google Drive).</p>
+        <div style="display:grid;gap:8px">
+          <input id="swc-n" maxlength="80" placeholder="Nombre del ejercicio" value="${esc(cur?.own ? cur.n : "")}" style="font-size:16px">
+          <input id="swc-c" maxlength="200" placeholder="Indicaciones (opcional): cómo hacerlo" value="${esc(cur?.own ? cur.c || "" : "")}" style="font-size:16px">
+          <input id="swc-v" type="url" inputmode="url" maxlength="300" placeholder="Enlace del vídeo (opcional)" value="${esc(cur?.own ? cur.v || "" : "")}" style="font-size:16px">
+          <button class="btn" data-swcustom="${esc(orig)}">Poner este ejercicio</button>
+        </div></div>` : ""}
       <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">${cur ? `<button class="btn" data-swreset="${esc(orig)}">Volver al ejercicio original</button>` : ""}<button class="btn ghost" data-swclose="1">Cancelar</button></div></div>`;
+    return;
+  }
+  if (b.dataset.swcustom != null) {
+    const orig = b.dataset.swcustom, n = ($("#swc-n")?.value || "").replace(/[<>]/g, "").trim().slice(0, 80);
+    const c = ($("#swc-c")?.value || "").replace(/[<>]/g, "").trim().slice(0, 200), v = ($("#swc-v")?.value || "").trim();
+    if (!n) { toast("Escribe el nombre del ejercicio"); $("#swc-n")?.focus(); return; }
+    if (v && !VID_OK.test(v)) { toast("El enlace del vídeo tiene que ser de YouTube, Instagram, TikTok, Vimeo o Google Drive"); $("#swc-v")?.focus(); return; }
+    const m = { ...(who.my_swaps || {}) }; m[swapKeyOf(orig)] = { n, c, own: 1, ...(v ? { v: v.slice(0, 300) } : {}) };
+    await saveSwaps(who, m, b, "Ejercicio personalizado puesto");
     return;
   }
   const orig = b.dataset.orig ?? b.dataset.swreset, m = { ...(who.my_swaps || {}) }, k = swapKeyOf(orig);
