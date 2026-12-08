@@ -2978,6 +2978,21 @@ const GEN_COMP = {
     { sec: "Movilidad", rows: [["Movilidad dinámica de piernas y hombros", "5 min", "movilidad dinámica calentamiento", ""]] },
     { sec: "Activación", rows: [["Desplazamientos laterales y frontales", "2 × 20 s", "desplazamientos pádel calentamiento", ""], ["Sprints cortos progresivos", "3 × 5 m", "sprint corto aceleración", ""], ["Saltitos de tobillo", "2 × 10", "saltos de tobillo pogo", ""]] }],
     note: "Hazla justo antes de competir. Entre partidos, mantente en movimiento y bebe agua." },
+  sessionsB: [
+    { label: "35–40 min", title: "Fuerza de mantenimiento (B)", blocks: [
+      { sec: "Calentamiento", rows: [["Movilidad de tobillo y cadera", "5 min", "movilidad tobillo cadera", "Suave."], ["Jumping jacks", "2 × 20 s", "jumping jacks", ""]] },
+      { sec: "Parte principal", rows: [["Zancada atrás con mancuernas", "3 × 5 por pierna", "zancada atrás mancuernas", "Controla la bajada, sin llegar al fallo."], ["Hip thrust", "3 × 6", "hip thrust", "Aprieta el glúteo arriba 1 s."],
+        ["Press de hombro con mancuerna a un brazo", "3 × 6", "press hombro mancuerna un brazo", ""], ["Remo en polea baja", "3 × 8", "remo polea baja", ""], ["Salto horizontal", "3 × 3", "salto horizontal técnica", "Máxima intención, aterriza suave."]] }],
+      note: "Otra sesión corta para mantener la fuerza. Termina con la sensación de que podrías hacer más." },
+    { label: "20–25 min", title: "Activación pre-competición (B)", blocks: [
+      { sec: "Calentamiento", rows: [["Bici o comba suave", "5 min", "comba suave calentamiento", ""], ["Movilidad dinámica de cadera", "2 × 8 por lado", "movilidad dinámica cadera", ""]] },
+      { sec: "Chispa", rows: [["Salida de 5 m a una señal", "5 × 5 m", "salida reacción sprint", "Reacciona y sal rápido."], ["Desplazamiento en diagonal (atrás y adelante)", "3 × 4", "desplazamientos diagonal pádel", ""],
+        ["Salto lateral sobre una línea", "2 × 6", "salto lateral línea", "Rápido y ligero."], ["Pogo (saltitos de tobillo)", "2 × 10", "saltos de tobillo pogo", ""]] }],
+      note: "Corta y rápida, distinta a la otra activación. Sales con las piernas despiertas, no cansadas." }],
+  matchday2: { label: "Antes de competir · 2.º día · 20 min", title: "Activación del 2.º día", blocks: [
+    { sec: "Soltar", rows: [["Bici o trote muy suave", "5 min", "trote suave calentamiento", "Para quitar la rigidez del día anterior."], ["Movilidad de cadera, tobillo y hombro", "5 min", "movilidad cadera tobillo hombro", ""]] },
+    { sec: "Activación", rows: [["Desplazamientos laterales suaves", "2 × 20 s", "desplazamientos pádel calentamiento", ""], ["Sprints cortos progresivos", "2 × 5 m", "sprint corto aceleración", ""], ["Split-step y salida", "2 × 4", "split step pádel", ""]] }],
+    note: "Más movilidad y menos intensidad que ayer: llegas suelto sin gastar energía." },
   rec: { title: "Recuperación activa", label: "Después de competir · 20–30 min", blocks: [
     { sec: "Soltar piernas", rows: [["Bici suave o caminar", "15 min", "bici estática suave", "Muy cómodo, sin cansarte."], ["Foam roller de piernas y espalda", "5 min", "foam roller piernas", ""], ["Movilidad de cadera, tobillo y hombro", "5 min", "movilidad cadera tobillo hombro", ""]] }],
     note: "Solo para soltar y recuperar. Si estás muy cargado, cámbiala por un paseo." },
@@ -2985,6 +3000,37 @@ const GEN_COMP = {
     { sec: "Suave", rows: [["Bici o trote muy suave", "10–15 min", "trote suave", ""], ["Movilidad de cadera, tobillo y hombro", "5 min", "movilidad cadera tobillo hombro", ""], ["Core: plancha frontal", "3 × 30 s", "plancha frontal técnica", ""], ["Puente de glúteo", "3 × 10", "puente de glúteo", ""]] }],
     note: "Te mueves sin cargar: la semana va de llegar fresco." },
 };
+// Opciones de «Cambiar» para los ejercicios de la semana de competición que no tienen familia
+const COMP_NAMES = new Set();
+const COMP_ACT = VX(`
+    Sprint corto|Rápido y relajado, vuelve andando.
+    Salida de 5 m a una señal|Reacciona y sal rápido.
+    Desplazamiento lateral rápido|Pasos cortos, bajo y rápido.
+    Desplazamiento en diagonal (atrás y adelante)|Como en la pista.
+    Split-step y salida en 2 pasos|Reacciona rápido.
+    Salto vertical|Pocas repeticiones, muy explosivas.
+    Salto lateral sobre una línea|Rápido y ligero.
+    Pogo (saltitos de tobillo)|Tobillos firmes, contacto corto.
+    Skipping y talones al glúteo|Técnica de carrera.
+    Comba suave|Ritmo cómodo.
+    Bici o trote muy suave|Muy cómodo.
+    Movilidad de cadera, tobillo y hombro|Suave, sin prisa.
+    Movilidad dinámica de piernas y hombros|Balanceos y círculos.
+    Foam roller de piernas y espalda|Despacio en las zonas cargadas.`);
+const COMP_STR = VX(`
+    Sentadilla goblet|Sin llegar al fallo.
+    Zancada atrás con mancuernas|Controla la bajada.
+    Peso muerto rumano con mancuernas|Espalda neutra.
+    Hip thrust|Aprieta arriba 1 s.
+    Remo con mancuerna a una mano|Sin girar el tronco.
+    Remo en polea baja|Pecho alto.
+    Flexiones|Cuerpo en línea.
+    Press de hombro con mancuerna a un brazo|Abdomen firme.
+    Press Pallof|No dejes que te gire.
+    Plancha frontal|Cuerpo en línea.
+    Salto al cajón|Aterriza suave.
+    Salto horizontal|Aterriza suave.
+    Rotación explosiva con landmine|Cadera primero.`);
 // Fila sin golpear el suelo ni la pared (cambia slams y lanzamientos también aquí)
 const niRow = (rf, prog) => (w) => { const ni = noImpact([w[0], w[3] || "", w[1], w[2]], prog); return rf(ni ? [ni[0], w[1], ni[3], ni[1]] : w); };
 function compPlan(wp, P0) {
@@ -3009,15 +3055,29 @@ function compPlan(wp, P0) {
     if (out[d]) return; const dist = first - d;
     out[d] = d > first ? { t: "rec", s: GEN_COMP.rec } : dist >= 5 ? { t: "s", s: S[0] } : dist >= 3 ? { t: "light", s: GEN_COMP.light } : { t: "act", s: S[S.length - 1] };
   });
+  // Sin repetir la misma sesión dos días: la segunda vez va la variante B
+  const used = new Set();
+  Object.keys(out).map(Number).sort((a, b) => a - b).forEach((d) => {
+    const o = out[d], k = o.s?.title || "";
+    if (used.has(k)) {
+      if (o.t === "rec") o.s = used.has(GEN_COMP.light.title) ? o.s : (o.t = "light", GEN_COMP.light);
+      else { const far = first - d >= 3; o.s = GEN_COMP.sessionsB[far ? 0 : 1]; if (used.has(o.s.title)) o.s = GEN_COMP.sessionsB[far ? 1 : 0]; }
+    }
+    used.add(o.s?.title || "");
+  });
   const M = P0?.matchday?.blocks?.length ? P0.matchday : GEN_COMP.matchday;
-  comp.forEach((d) => (out[d] = { t: "match", s: M }));
+  comp.forEach((d, i) => (out[d] = { t: "match", s: i === 0 || comp[i - 1] !== d - 1 ? M : GEN_COMP.matchday2 }));
   return { comp, first, days: out };
 }
 function compWeekHTML(who, other, wp, week, rowF) {
   const cp = compPlan(wp, P); if (!cp) return "";
   // Filas con nota y «Quitar» del entrenador (sin «Cambiar»: son sesiones de la semana de competición)
   const row = (w) => { const ni = noImpact([w[0], w[3] || "", w[1], w[2]], planProg), ww = ni ? [ni[0], w[1], ni[3], ni[1]] : w;
-    let h = rowF(ww); if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], false, true) + "</div>");
+    COMP_NAMES.add(plain(ww[0]));
+    const ms = mySwapOf(who, ww[0]), shown = ms?.n ? [ms.n, ww[1], ms.v || ms.n, ms.c || ""] : ww;
+    let h = rowF(shown);
+    if (ms?.n && !(me.is_admin && other)) h = h.replace(/<\/div>$/, `<span class="cue" style="color:var(--ball-deep);font-weight:700">Cambiado por tu entrenador</span></div>`);
+    if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], !!ms?.n) + "</div>");
     return exFin(ww[0], h); };
   const names = cp.comp.map((d) => DOW[d]);
   const list = names.length > 1 ? names.slice(0, -1).join(", ") + " y " + names[names.length - 1] : names[0];
@@ -3115,6 +3175,7 @@ function swapPool(name) {
   const g = FAMILIES.find((x) => has(x.pool)); if (g) return g.pool;
   for (const set of Object.values(ISO)) for (const pool of Object.values(set)) if (has(pool)) return pool;
   const act = ACTIV.map((x) => ({ n: x[0], c: x[1] })); if (has(act)) return act;
+  if (COMP_NAMES.has(p)) return has(COMP_STR) ? COMP_STR : COMP_ACT;   // semana de competición
   return [];
 }
 function swapOptions(name) {
