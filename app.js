@@ -513,7 +513,10 @@ const INJ_RULES = {
   ],
   hombro: [
     [/press militar|press de hombro|push press|arnold|elevacion lateral|elevaciones laterales|wall ball|thruster|overhead|sobre la cabeza|fondos|dominada|pullover|skierg/, [X("Rotación externa de hombro con banda", "Codo pegado al cuerpo, sin dolor. Fortalece el hombro mientras se recupera.", "rotación externa hombro banda"), X("Elevación en Y tumbada boca abajo", "Brazos en Y, sin peso o muy ligero, sin dolor.", "y raise boca abajo"), X("Retracción escapular con banda", "Junta las escápulas sin subir los hombros.", "retracción escapular banda")]],
-    [/press banca|flexion|press de pecho|press inclinado|aperturas|cruce de poleas|pec deck|floor press|press plano/, X("Press en el suelo con agarre neutro", "Mancuernas ligeras y palmas enfrentadas. Para si duele.", "floor press agarre neutro")],
+    [/press banca|flexion|press de pecho|press inclinado|aperturas|cruce de poleas|pec deck|floor press|press plano/, [X("Press en el suelo con agarre neutro", "Mancuernas ligeras y palmas enfrentadas. Para si duele.", "floor press agarre neutro"),
+      X("Press de pecho en máquina con agarre neutro", "Peso ligero y recorrido corto, sin dolor.", "press pecho máquina agarre neutro"),
+      X("Press con mancuerna a una mano en el suelo", "Una mano cada vez, codo a 45°. Para si duele.", "floor press una mano mancuerna"),
+      X("Flexiones con manos elevadas en banco", "Inclinado para cargar menos el hombro. Para si duele.", "flexiones inclinadas banco")]],
     [/jalon|remo invertido|burpee|toques de hombro/, X("Face pull con banda", "Codos altos, peso ligero y sin dolor.", "face pull con banda elástica")],
   ],
   lumbar: [
@@ -677,7 +680,8 @@ function pctFor(name, main, extra, phase) {
 //  Semanas 1A–3A usan las rutinas A, B y C. Desde la 4A cada ejercicio se cambia
 //  por otro de su misma familia (mismo patrón de movimiento y mismo material).
 // =====================================================================
-const VX = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [n, c] = l.split("|"); const no5 = n.trim().startsWith("!"); return { n: n.trim().replace(/^!/, ""), c: (c || "").trim(), no5 }; });
+// «!» = no para post parto · «+» = solo como alternativa al cambiar (no entra en la variación semanal del plan)
+const VX = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [n0, c] = l.split("|"); const extra = n0.trim().startsWith("+"), n = n0.trim().replace(/^\+/, ""); const no5 = n.startsWith("!"); return { n: n.replace(/^!/, ""), c: (c || "").trim(), no5, ...(extra ? { extra } : {}) }; });
 // re: a qué ejercicios se aplica · ctx: gym (pádel, HYROX, musculación) o home (mantente activo, post parto)
 const FAMILIES = [
   { re: /bulgara|zancada (inversa|atras|caminando|alterna|frontal)|zancadas? con saco|step-up(?! lateral)|sentadilla dividida/, ctx: "gym", pool: VX(`
@@ -696,14 +700,30 @@ const FAMILIES = [
     Sentadilla dividida con apoyo|Pies fijos, baja recto apoyándote en una silla.
     Zancada alterna|Alterna piernas con ritmo cómodo.
     !Sentadilla búlgara en el sofá|Pie de atrás en el sofá, baja recto.
-    !Zancada lateral suave|Paso al lado y vuelve, rodilla mirando a la punta del pie.`) },
+    !Zancada lateral suave|Paso al lado y vuelve, rodilla mirando a la punta del pie.
+    +Sentadilla búlgara con barra|Barra en la espalda, tronco firme.
+    +Sentadilla búlgara con pausa|2 s abajo, sube fuerte.
+    +Zancada inversa con barra|Paso atrás largo, rodilla suave al suelo.
+    +Zancada en multipower|Recorrido guiado, controla la bajada.
+    +Split squat con mancuernas|Pies fijos, baja y sube recto.
+    +Zancada caminando con barra|Pasos largos y tronco recto.
+    +Step-up al cajón con barra|Empuja con la pierna de arriba.
+    +Zancada inversa con kettlebell en el pecho|Peso delante, tronco alto.
+    +Sentadilla búlgara con kettlebell a una mano|Peso en la mano contraria: más core.
+    +Zancada frontal con salto pequeño|Solo si ya dominas la zancada.`) },
   { re: /zancada lateral|cossack|step-up lateral/, ctx: "gym", pool: VX(`
     Zancada lateral con mancuerna|Cadera atrás y rodilla alineada con el pie.
     Sentadilla cossack|Baja hacia un lado con la otra pierna estirada.
     Step-up lateral al cajón|Sube de lado al cajón, rodilla estable.
     Zancada lateral con kettlebell en el pecho|Peso delante del pecho, tronco erguido.
     Zancada lateral deslizante|Pie en un deslizador o toalla, vuelve con el aductor.
-    Zancada en diagonal hacia atrás|Paso atrás en diagonal, como en una recuperación de pista.`) },
+    Zancada en diagonal hacia atrás|Paso atrás en diagonal, como en una recuperación de pista.
+    +Zancada lateral con barra|Cadera atrás, rodilla sobre el pie.
+    +Zancada lateral en polea baja|Agarre en el pecho, baja controlado.
+    +Zancada lateral con salto suave|Empuja y vuelve al centro.
+    +Step-up lateral con mancuernas|Sube de lado, baja despacio.
+    +Sentadilla cossack con kettlebell|Peso delante como contrapeso.
+    +Zancada lateral con pausa|2 s abajo, vuelve fuerte.`) },
   { re: /sentadilla (trasera|frontal|goblet|hack|con pausa|zercher)|^sentadilla goblet|prensa/, ctx: "gym", pool: VX(`
     Sentadilla trasera|Barra en la espalda, baja con el tronco firme.
     Sentadilla frontal|Barra delante, codos altos y tronco erguido.
@@ -712,7 +732,17 @@ const FAMILIES = [
     Prensa de piernas|Recorrido completo sin despegar la zona lumbar.
     Sentadilla con pausa|Pausa de 2 s abajo, sube con fuerza.
     Sentadilla a caja con barra|Toca el cajón sin dejarte caer y sube.
-    Sentadilla Zercher|Barra en el pliegue de los codos, tronco muy firme.`) },
+    Sentadilla Zercher|Barra en el pliegue de los codos, tronco muy firme.
+    +Sentadilla en multipower|Recorrido guiado, pies algo adelantados.
+    +Sentadilla con safety bar|Espalda más recta, menos carga al hombro.
+    +Sentadilla goblet con pausa|2 s abajo, tronco alto.
+    +Prensa de piernas a una pierna|Recorrido sin dolor, rodilla alineada.
+    +Sentadilla en péndulo|Máquina, recorrido profundo y controlado.
+    +Sentadilla con kettlebells en rack|Dos pesas delante, core firme.
+    +Sentadilla con barra a cajón alto|Baja hasta tocar y sube fuerte.
+    +Sentadilla con tempo 3-1-1|3 s bajando, 1 s abajo, sube.
+    +Sentadilla belt squat|Carga en la cadera, la espalda descansa.
+    +Sentadilla frontal con mancuernas|Mancuernas en los hombros, codos altos.`) },
   { re: /sentadilla (goblet|a una silla|a caja|a una caja|al aire|con salto|sumo|con pausa)/, ctx: "home", pool: VX(`
     Sentadilla goblet|Peso delante del pecho, baja hasta donde controles.
     Sentadilla a una silla|Roza la silla y sube sin dejarte caer.
@@ -724,7 +754,11 @@ const FAMILIES = [
     Peso muerto a una pierna|Cadera atrás, espalda recta y pierna de atrás estirada.
     Peso muerto a una pierna con kettlebell|Peso en la mano contraria a la pierna de apoyo.
     Peso muerto rumano con apoyo (kickstand)|Pie de atrás de puntillas para equilibrar.
-    Peso muerto a una pierna con apoyo en la pared|Una mano en la pared para centrarte en el isquio.`) },
+    Peso muerto a una pierna con apoyo en la pared|Una mano en la pared para centrarte en el isquio.
+    +Peso muerto a una pierna con mancuerna|Cadera cuadrada, espalda neutra.
+    +Peso muerto a una pierna en polea baja|Agarre a una mano, controla el equilibrio.
+    +Peso muerto a una pierna con barra|Más carga, solo si dominas el equilibrio.
+    +Peso muerto a una pierna con banda|Ligero, para técnica y equilibrio.`) },
   { re: /peso muerto|buenos dias|pull-through/, ctx: "gym", pool: VX(`
     Peso muerto rumano|Cadera atrás, barra pegada a las piernas.
     Peso muerto convencional|Empuja el suelo, espalda neutra.
@@ -733,7 +767,15 @@ const FAMILIES = [
     Peso muerto sumo|Pies abiertos, rodillas hacia fuera.
     Peso muerto rumano con mancuernas|Mancuernas pegadas a las piernas.
     Buenos días con barra|Rodillas un poco dobladas, cadera atrás.
-    Pull-through en polea|De espaldas a la polea, extiende la cadera con el glúteo.`) },
+    Pull-through en polea|De espaldas a la polea, extiende la cadera con el glúteo.
+    +Peso muerto rumano con barra hexagonal|Cadera atrás, barra pegada.
+    +Peso muerto rumano con kettlebells|Dos pesas, espalda neutra.
+    +Peso muerto con déficit|Sobre un disco: más recorrido.
+    +Peso muerto rumano en multipower|Recorrido guiado y controlado.
+    +Hiperextensión inclinada (45°)|Cadera como bisagra, glúteo arriba.
+    +Buenos días con mancuerna en el pecho|Ligero, cadera atrás.
+    +Peso muerto rack pull|Desde rodillas: carga alta sin recorrido largo.
+    +Peso muerto rumano con pausa|1 s abajo sin perder la espalda.`) },
   { re: /peso muerto|buenos dias/, ctx: "home", pool: VX(`
     Peso muerto rumano con mancuernas|Cadera atrás y espalda recta.
     Buenos días con banda|Banda bajo los pies y por detrás del cuello.
@@ -748,7 +790,15 @@ const FAMILIES = [
     Puente de glúteo con barra|Desde el suelo, empuja con los talones.
     Hip thrust en máquina|Recorrido completo y controlado.
     Patada de glúteo en polea|Tobillera en la polea, lleva la pierna atrás sin arquear.
-    Frog pump con mancuerna|Plantas de los pies juntas, rodillas fuera.`) },
+    Frog pump con mancuerna|Plantas de los pies juntas, rodillas fuera.
+    +Hip thrust con banda en rodillas|Empuja las rodillas hacia fuera.
+    +Hip thrust con mancuerna|Mancuerna en la cadera.
+    +Puente de glúteo a una pierna con peso|Cadera nivelada.
+    +Hip thrust con pies elevados|Más recorrido para el glúteo.
+    +Hiperextensión para glúteo|Espalda redonda arriba, aprieta glúteo.
+    +Kickback de glúteo en máquina|Sin arquear la espalda.
+    +Hip thrust en multipower|Recorrido guiado.
+    +Puente de glúteo con kettlebell|Pausa arriba 1 s.`) },
   { re: /hip thrust|puente de gluteo(?! con exhalacion)/, ctx: "home", pool: VX(`
     Puente de glúteo|Aprieta glúteo arriba 1 s.
     Puente de glúteo a una pierna|Cadera nivelada.
@@ -762,20 +812,38 @@ const FAMILIES = [
     Curl femoral a una pierna|Una pierna, controla la bajada.
     Curl nórdico asistido|Baja lo más lento que puedas, ayúdate con las manos.
     Curl femoral con fitball|Talones en la pelota, cadera arriba.
-    Deslizamiento de isquios con toalla|Talones sobre toallas, desliza y recoge.`) },
+    Deslizamiento de isquios con toalla|Talones sobre toallas, desliza y recoge.
+    +Curl femoral de pie en máquina|Una pierna, sube y baja lento.
+    +Curl nórdico con banda|La banda te ayuda a bajar lento.
+    +Curl femoral con banda tumbado|Ligero, controla la bajada.
+    +Puente de isquios con talones en banco|Cadera arriba, empuja con talones.
+    +Curl femoral excéntrico|Sube con dos, baja con una pierna en 3 s.
+    +Peso muerto con piernas rectas ligero|Siente el estiramiento detrás.`) },
   { re: /extension de cuadriceps/, ctx: "gym", pool: VX(`
     Extensión de cuádriceps|Pausa de 1 s arriba.
     Extensión de cuádriceps a una pierna|Una pierna, bajada lenta.
     Extensión de cuádriceps con pausa|2 s arriba apretando.
     Sentadilla sissy asistida|Agarrado a un soporte, rodillas adelante y tronco recto.
-    Sentadilla española con banda|Banda detrás de las rodillas, tronco vertical.`) },
+    Sentadilla española con banda|Banda detrás de las rodillas, tronco vertical.
+    +Extensión de cuádriceps con banda|Sentado, estira la rodilla del todo.
+    +Sentadilla sissy|Rodillas adelante, tronco recto.
+    +Extensión de cuádriceps excéntrica|Sube con dos, baja con una en 3 s.
+    +Step-down lateral|Baja despacio desde el escalón.
+    +Prensa con pies bajos|Más trabajo de cuádriceps.
+    +Sentadilla en pared con balón|Isometría o recorrido corto.`) },
   { re: /gemelo|elevacion de talones/, ctx: "gym", pool: VX(`
     Elevación de gemelos de pie|Sube alto y baja lento.
     Gemelo sentado|Rodillas a 90°, pausa arriba.
     Elevación de gemelos a una pierna|Una pierna, recorrido completo.
     Gemelo en prensa|Solo los tobillos se mueven.
     Gemelo en escalón con pausa|Talón por debajo del escalón, pausa abajo.
-    Elevación de talones con salto suave|Rebotes cortos y elásticos.`) },
+    Elevación de talones con salto suave|Rebotes cortos y elásticos.
+    +Gemelo en multipower|Pausa arriba y abajo.
+    +Gemelo con mancuerna a una pierna en escalón|Recorrido completo.
+    +Gemelo en máquina de pie|Lento y sin rebote.
+    +Gemelo tipo burro|Tronco inclinado, estira bien.
+    +Elevación de tibial (punta arriba)|Talones en el suelo, sube las puntas.
+    +Saltos de comba suaves|Contacto corto, tobillos firmes.`) },
   { re: /elevacion de talones|gemelo/, ctx: "home", pool: VX(`
     Elevación de talones|Sube alto y baja lento.
     Elevación de talones a una pierna|Apóyate en la pared.
@@ -786,7 +854,13 @@ const FAMILIES = [
     Paso lateral con banda|Banda en las rodillas, pasos cortos.
     Monster walk con banda|Pasos en diagonal, rodillas hacia fuera.
     Abducción en polea|Tobillera, lleva la pierna al lado.
-    Abducción sentado con banda|Banda en las rodillas, abre y aguanta.`) },
+    Abducción sentado con banda|Banda en las rodillas, abre y aguanta.
+    +Abducción tumbado de lado con tobillera|Pierna recta, sube lento.
+    +Abducción de pie en máquina|Tronco recto, sin balancear.
+    +Almeja con banda|Rodillas dobladas, abre sin girar la cadera.
+    +Paso lateral en sentadilla con banda|Bajo y con tensión en la banda.
+    +Plancha lateral con abducción|Sube la pierna de arriba.
+    +Hip airplane (avión de cadera)|Equilibrio a una pierna y gira la cadera.`) },
   { re: /abduccion|paso lateral con banda|almeja|elevacion lateral de pierna|monster walk/, ctx: "home", pool: VX(`
     Paso lateral con banda|Banda en las rodillas, pasos cortos.
     Almeja (clamshell)|Tumbado de lado, abre la rodilla sin girar la cadera.
@@ -815,28 +889,53 @@ const FAMILIES = [
     Y-T-W tumbado boca abajo|Dibuja las letras con los brazos, pulgares arriba.
     Rotación externa a 90° con banda|Brazo en cruz y codo a 90°, gira hacia arriba.
     Pull-apart con banda|Separa la banda a la altura del pecho.
-    Rotación externa tumbado de lado|Mancuerna ligera, codo pegado.`) },
+    Rotación externa tumbado de lado|Mancuerna ligera, codo pegado.
+    +Rotación externa en polea|Codo pegado, lento.
+    +Rotación externa con mancuerna tumbado|Peso ligero, sin dolor.
+    +W con banda|Codos abajo, aprieta escápulas.
+    +Remo con rotación externa|Remo y gira los antebrazos arriba.
+    +Retracción escapular en polea|Solo junta escápulas, brazos rectos.
+    +Elevación en Y en banco inclinado|Peso muy ligero, pulgares arriba.`) },
   { re: /muneca|pronacion|supinacion|antebrazo/, ctx: "any", pool: VX(`
     Extensión excéntrica de muñeca|Sube con ayuda y baja lento en 4 s.
     Pronación y supinación con mancuerna|Agarra por un extremo y gira despacio.
     Flexión de muñeca con mancuerna|Antebrazo apoyado, sube y baja.
     Desviación radial con martillo o mancuerna|Sube la punta hacia el techo.
-    Apretar pelota de pádel|Aprieta 5 s y suelta, para el agarre.`) },
+    Apretar pelota de pádel|Aprieta 5 s y suelta, para el agarre.
+    +Rodillo de muñeca|Enrolla y desenrolla despacio.
+    +Pinza con disco|Sujeta un disco con los dedos.
+    +Flexión de muñeca con barra|Antebrazos apoyados.
+    +Extensión de muñeca con banda|Lento, sin dolor.
+    +Giro de muñeca con pala|Pronación y supinación con la pala.
+    +Colgarse de una barra|Agarre fuerte 20–30 s.`) },
   { re: /sentadilla espanola|isometria de cuadriceps|step-down/, ctx: "any", pool: VX(`
     Sentadilla española con banda|Banda detrás de las rodillas, tronco vertical.
     Isometría de cuádriceps en pared|Espalda en la pared, rodillas a 60°.
     Step-down excéntrico|Desde un escalón, baja el talón al suelo en 3 s.
-    Extensión de cuádriceps isométrica|Aguanta arriba 20–30 s.`) },
+    Extensión de cuádriceps isométrica|Aguanta arriba 20–30 s.
+    +Sentadilla isométrica en pared|Rodillas a 90°, sin dolor.
+    +Step-down frontal|Baja muy despacio desde el escalón.
+    +Prensa a una pierna con recorrido corto|Sin dolor, controla la bajada.
+    +Extensión de cuádriceps isométrica a una pierna|Empuja 30–45 s.`) },
   { re: /copenhague|aductor/, ctx: "any", noProg: [5], pool: VX(`
     Copenhague en banco (rodilla apoyada)|Cadera alta, cuerpo en línea.
     Isometría de aductores con balón|Balón entre las rodillas, aprieta 5 s.
     Copenhague corto con pausa|Rodilla apoyada, aguanta 10–15 s.
-    Aducción en polea|Tobillera, lleva la pierna hacia dentro.`) },
+    Aducción en polea|Tobillera, lleva la pierna hacia dentro.
+    +Copenhague con pierna recta|Más difícil, solo si no duele.
+    +Aducción en máquina|Lento y controlado.
+    +Aducción con banda de pie|Pierna recta, cruza por delante.
+    +Sentadilla sumo con pausa|Rodillas fuera, aductores trabajando.
+    +Plancha lateral con pierna de arriba en banco|Variante de Copenhague más suave.`) },
   { re: /fondos en paralelas|fondos asistidos/, ctx: "gym", pool: VX(`
     Fondos en paralelas|Tronco algo inclinado, baja a 90°.
     Fondos asistidos|Con banda o máquina, recorrido completo.
     Flexiones con pies elevados|Pies en un banco, cuerpo recto.
-    Press banca agarre cerrado|Manos al ancho de hombros, codos pegados.`) },
+    Press banca agarre cerrado|Manos al ancho de hombros, codos pegados.
+    +Fondos en máquina|Recorrido controlado.
+    +Press banca agarre cerrado con mancuernas|Codos pegados.
+    +Flexiones diamante|Manos juntas, codos atrás.
+    +Fondos con pies en banco|Peso corporal, sin dolor de hombro.`) },
   { re: /press (banca|plano|inclinado|de pecho)|floor press|flexiones lastradas|press en maquina de pecho/, ctx: "gym", pool: VX(`
     Press banca|Escápulas juntas, barra al pecho controlada.
     Press plano con mancuernas|Baja hasta el pecho, sube juntándolas.
@@ -845,7 +944,17 @@ const FAMILIES = [
     Floor press con mancuernas|Tumbado en el suelo, codos tocan suave.
     Press de pecho en máquina|Recorrido completo, sin bloquear.
     Flexiones lastradas|Disco en la espalda, cuerpo en bloque.
-    Press inclinado a una mano|Una mancuerna, el core no deja girar.`) },
+    Press inclinado a una mano|Una mancuerna, el core no deja girar.
+    +Press banca con pausa|1 s en el pecho.
+    +Press banca en multipower|Recorrido guiado.
+    +Press inclinado en máquina|Respaldo inclinado, empuja recto.
+    +Press con mancuernas agarre neutro|Palmas enfrentadas, más amable con el hombro.
+    +Press declinado con mancuernas|Ligera declinación.
+    +Press en suelo con barra|Codos tocan el suelo, para y empuja.
+    +Press de pecho en polea de pie|Un paso adelante, empuja al frente.
+    +Press a una mano con mancuerna|Core firme, no gires.
+    +Flexiones con banda|La banda añade resistencia arriba.
+    +Press Svend (disco apretado)|Aprieta el disco y empuja al frente.`) },
   { re: /flexiones|press de pecho|press .*encimera/, ctx: "home", pool: VX(`
     Flexiones inclinadas|Manos en una mesa o banco, cuerpo recto.
     Flexiones (en suelo o de rodillas)|Pecho al suelo, codos a 45°.
@@ -859,7 +968,12 @@ const FAMILIES = [
     Pec deck|Pausa de 1 s con los brazos juntos.
     Aperturas con mancuernas|Baja abriendo hasta notar el pecho estirado.
     Aperturas inclinadas con mancuernas|Banco a 30°.
-    Cruce de poleas de abajo arriba|Poleas bajas, sube hacia la barbilla.`) },
+    Cruce de poleas de abajo arriba|Poleas bajas, sube hacia la barbilla.
+    +Aperturas en máquina a una mano|Lento y con pausa al cerrar.
+    +Aperturas en suelo con mancuernas|Los codos paran en el suelo.
+    +Cruce de poleas de arriba abajo|Cierra delante de la cadera.
+    +Aperturas con banda|Ligero, con pausa.
+    +Squeeze press con mancuernas|Aprieta las mancuernas entre sí.`) },
   { re: /press (militar|arnold|de hombro|landmine)/, ctx: "gym", pool: VX(`
     Press militar de pie|Glúteo apretado, barra por encima de la cabeza.
     Press militar con mancuernas|Sentado o de pie, sin arquear la espalda.
@@ -867,7 +981,14 @@ const FAMILIES = [
     Press de hombro en máquina|Recorrido completo y controlado.
     Press landmine a una mano|Barra en ángulo, empuja hacia arriba y adelante.
     Press de hombro a una mano|De pie, el core no deja inclinarse.
-    Press Z sentado en el suelo|Sin respaldo: tronco firme.`) },
+    Press Z sentado en el suelo|Sin respaldo: tronco firme.
+    +Press militar en multipower|Recorrido guiado.
+    +Press de hombro con kettlebell|Muñeca recta, codo delante.
+    +Press de hombro sentado con mancuernas|Respaldo recto.
+    +Press de hombro en polea|Empuje arriba controlado.
+    +Press Arnold sentado|Gira mientras subes.
+    +Press de hombro con agarre neutro|Palmas enfrentadas: más cómodo.
+    +Push press ligero|Ayúdate de las piernas.`) },
   { re: /press de hombro/, ctx: "home", pool: VX(`
     Press de hombro con mancuernas|Sin arquear la espalda.
     Press de hombro sentada|Espalda apoyada.
@@ -879,13 +1000,24 @@ const FAMILIES = [
     Elevaciones laterales con pausa|1 s arriba.
     Elevación lateral inclinada|Agarrado a un soporte, cuerpo inclinado.
     Elevación lateral en máquina|Codos guían el movimiento.
-    Elevaciones laterales con banda|Banda bajo el pie.`) },
+    Elevaciones laterales con banda|Banda bajo el pie.
+    +Elevaciones laterales sentado|Sin impulso.
+    +Elevación lateral a una mano en polea|Cruza el cable por delante.
+    +Elevación lateral con kettlebell|Lento, codo algo doblado.
+    +Elevación frontal con disco|Hasta la altura de los hombros.
+    +Elevación lateral tumbado de lado|Ligero, sube hasta la horizontal.
+    +Elevación en Y con mancuernas|Pulgares arriba, peso ligero.`) },
   { re: /pajaros|reverse pec deck/, ctx: "gym", pool: VX(`
     Pájaros con mancuernas|Inclinado, abre los brazos con los codos suaves.
     Pájaros en polea|Cruza los cables y abre.
     Reverse pec deck|Pausa con los brazos abiertos.
     Face pull|Codos altos, tira hacia la cara.
-    Y en banco inclinado|Boca abajo, sube los brazos en Y.`) },
+    Y en banco inclinado|Boca abajo, sube los brazos en Y.
+    +Pájaros sentado inclinado|Pecho sobre las rodillas.
+    +Pájaros a una mano en polea|Cruza el cable.
+    +Pájaros con banda|Brazos rectos, aprieta escápulas.
+    +Pájaros en banco inclinado boca abajo|Pecho apoyado.
+    +Remo alto con cuerda|Codos altos y abiertos.`) },
   { re: /dominadas|jalon/, ctx: "gym", pool: VX(`
     Dominadas o jalón al pecho|Pecho arriba, lleva los codos a los bolsillos.
     Jalón agarre estrecho|Agarre en V, baja al pecho.
@@ -893,7 +1025,14 @@ const FAMILIES = [
     Dominadas asistidas|Con banda o máquina, recorrido completo.
     Jalón a una mano|Un brazo, gira un poco el tronco al final.
     Dominadas supinas o jalón supino|Palmas hacia ti, bíceps y dorsal.
-    Jalón con brazos rectos en polea|Brazos estirados, baja con el dorsal.`) },
+    Jalón con brazos rectos en polea|Brazos estirados, baja con el dorsal.
+    +Jalón en máquina convergente|Codos hacia las costillas.
+    +Dominadas con goma|La goma te ayuda.
+    +Dominadas negativas|Sube saltando, baja en 3–5 s.
+    +Jalón tras nuca ligero|Solo sin molestia de hombro.
+    +Jalón de rodillas en polea a una mano|Gira un poco al bajar.
+    +Dominadas australianas (remo invertido)|Cuerpo recto bajo la barra.
+    +Jalón agarre ancho|Pecho arriba.`) },
   { re: /jalon|pull-apart/, ctx: "home", pool: VX(`
     Jalón con banda|Banda alta, lleva los codos abajo.
     Jalón con banda de rodillas|De rodillas, tira hacia el pecho.
@@ -907,7 +1046,16 @@ const FAMILIES = [
     Remo invertido|Cuerpo recto bajo la barra, pecho a la barra.
     Remo Pendlay|Desde el suelo cada repetición, explosivo.
     Remo en polea a una mano|Gira un poco al final.
-    Remo Meadows|Barra en esquina, tirón a una mano.`) },
+    Remo Meadows|Barra en esquina, tirón a una mano.
+    +Remo con mancuerna en banco inclinado|Pecho apoyado.
+    +Remo en T|Espalda neutra, tira hacia el abdomen.
+    +Remo sentado agarre ancho|Codos abiertos.
+    +Remo en polea alta a la cara|Tira hacia los ojos.
+    +Remo con kettlebell|Una mano, sin girar.
+    +Remo gorila con kettlebells|Alterna brazos, espalda firme.
+    +Remo en TRX|Cuerpo recto, tira con la espalda.
+    +Remo Yates|Barra al ombligo, tronco algo erguido.
+    +Remo Seal (tumbado en banco)|Sin ayudarte de la espalda baja.`) },
   { re: /remo (con banda|con mancuerna|invertido en mesa)/, ctx: "home", pool: VX(`
     Remo con banda elástica|Junta las escápulas al final.
     Remo con mancuerna apoyada|Una mano en una silla, codo a la cadera.
@@ -917,7 +1065,11 @@ const FAMILIES = [
   { re: /pullover/, ctx: "gym", pool: VX(`
     Pullover en polea|Brazos casi rectos, baja con el dorsal.
     Pullover con mancuerna|Tumbado en el banco, estira y vuelve.
-    Pullover con banda|Banda alta, brazos rectos.`) },
+    Pullover con banda|Banda alta, brazos rectos.
+    +Pullover en máquina|Recorrido completo.
+    +Jalón con brazos rectos con cuerda|Codos casi rectos.
+    +Pullover con kettlebell|Ligero, controla la bajada.
+    +Pullover a una mano en polea|Lento.`) },
   { re: /^curl (con|martillo|inclinado|predicador|concentrado|en polea|de biceps|arana)/, ctx: "gym", pool: VX(`
     Curl con barra|Codos pegados, sin balancear.
     Curl con barra Z|Agarre cómodo para las muñecas.
@@ -926,7 +1078,14 @@ const FAMILIES = [
     Curl predicador|Brazos apoyados, baja del todo.
     Curl concentrado|Codo en el muslo, pausa arriba.
     Curl en polea|Tensión constante.
-    Curl araña|Pecho apoyado en el banco inclinado.`) },
+    Curl araña|Pecho apoyado en el banco inclinado.
+    +Curl martillo en polea con cuerda|Codos quietos.
+    +Curl Bayesian en polea|Brazo detrás del cuerpo.
+    +Curl con kettlebell|Agarre en el asa.
+    +Curl 21|7 abajo, 7 arriba, 7 completos.
+    +Curl Zottman|Sube supino, baja prono.
+    +Curl inverso con barra Z|Antebrazo y braquial.
+    +Curl con banda|Tensión constante.`) },
   { re: /^curl (de biceps|martillo|con banda)/, ctx: "home", pool: VX(`
     Curl de bíceps|Codos pegados al cuerpo.
     Curl martillo|Palmas enfrentadas.
@@ -939,53 +1098,95 @@ const FAMILIES = [
     Press francés|Barra Z a la frente, codos quietos.
     Patada de tríceps|Inclinado, estira el brazo atrás.
     Fondos entre bancos|Hombros abajo, baja a 90°.
-    Extensión de tríceps con banda|Banda alta, estira hacia abajo.`) },
+    Extensión de tríceps con banda|Banda alta, estira hacia abajo.
+    +Extensión de tríceps a una mano en polea|Codo quieto.
+    +Press JM|Entre press cerrado y press francés.
+    +Extensión de tríceps tumbado con mancuernas|Codos al techo.
+    +Extensión de tríceps sobre la cabeza en polea|Codos cerca de la cabeza.
+    +Patada de tríceps en polea|Brazo pegado.
+    +Flexiones diamante|Codos atrás.`) },
   { re: /encogimientos/, ctx: "gym", pool: VX(`
     Encogimientos con mancuernas|Sube los hombros a las orejas, pausa.
     Encogimientos con barra|Sin girar los hombros.
-    Farmer's carry pesado|Camina erguido 30–40 m.`) },
+    Farmer's carry pesado|Camina erguido 30–40 m.
+    +Encogimientos en multipower|Sube recto y pausa.
+    +Encogimientos en polea|Sin girar los hombros.
+    +Encogimientos con trap bar|Brazos rectos, sube y pausa.`) },
   { re: /^farmer|suitcase|paseo de camarero/, ctx: "gym", noProg: [2], pool: VX(`
     Farmer's carry a una mano|No te inclines hacia el peso.
     Farmer's carry pesado|Pasos cortos, hombros atrás.
     Suitcase carry|Un peso a un lado, tronco recto.
     Paseo de camarero|Kettlebell por encima de la cabeza, brazo firme.
-    Carry en rack con kettlebells|Pesos a la altura del pecho.`) },
+    Carry en rack con kettlebells|Pesos a la altura del pecho.
+    +Carry por encima de la cabeza|Brazo recto, costillas abajo.
+    +Carry con kettlebell boca abajo|Muñeca firme, hombro estable.
+    +Carry con trap bar|Pesado y erguido.
+    +Carry cruzado (una arriba, una abajo)|Core firme.`) },
   { re: /press pallof|pallof press|lenador|arrastre de disco|toques de hombro/, ctx: "any", pool: VX(`
     Press Pallof|Empuja al frente sin dejar que te gire.
     Pallof press con giro|Lleva las manos de lado a lado sin girar la cadera.
     Leñador con banda o polea|Gira desde la cadera, brazos rectos.
     Toques de hombro en plancha|Sin mover la cadera.
     Plancha con arrastre de disco|Arrastra el disco de lado a lado.
-    Pallof press de rodillas|Medio arrodillado, tronco firme.`) },
+    Pallof press de rodillas|Medio arrodillado, tronco firme.
+    +Pallof press con paso lateral|Da pasos sin girar.
+    +Pallof en isométrico|Brazos estirados 20–30 s.
+    +Pallof press en media rodilla|Una rodilla en el suelo.
+    +Pallof press por encima de la cabeza|Sube los brazos sin girar.
+    +Anti-rotación con banda caminando|Camina de lado con tensión.`) },
   { re: /plancha lateral/, ctx: "any", noProg: [5], pool: VX(`
     Plancha lateral|Cuerpo en línea.
     Plancha lateral con elevación de cadera|Sube y baja la cadera controlado.
     Plancha lateral con rodilla al pecho|Lleva la rodilla de arriba al pecho.
-    Plancha lateral con rotación|Mano de arriba bajo el cuerpo y vuelve.`) },
+    Plancha lateral con rotación|Mano de arriba bajo el cuerpo y vuelve.
+    +Plancha lateral con remo en polea|Plancha y tira con el brazo de arriba.
+    +Plancha lateral en fitball|Más inestable.
+    +Plancha lateral con pierna elevada|Abducción en plancha.
+    +Plancha lateral con pies en banco|Más difícil.`) },
   { re: /^plancha( \(|$)|hollow|rueda abdominal/, ctx: "any", noProg: [5], pool: VX(`
     Plancha|Glúteo y abdomen apretados.
     Hollow hold o dead bug|Zona lumbar pegada al suelo.
     Rueda abdominal|Rodillas en el suelo, no arquees.
     Plancha con elevación de brazo|Alterna brazos sin mover la cadera.
-    Plancha con caminata de manos|Baja y sube de codos a manos.`) },
+    Plancha con caminata de manos|Baja y sube de codos a manos.
+    +Plancha en fitball|Codos en el balón.
+    +Rollout con barra|Desde rodillas, sin arquear.
+    +Plancha RKC|Aprieta todo 10–20 s.
+    +Plancha con toques de hombro|Sin girar la cadera.
+    +Body saw en TRX|Adelante y atrás desde los codos.
+    +Hollow rock|Balanceo en posición de barca.`) },
   { re: /dead bug|bird dog|superman/, ctx: "any", noProg: [5], pool: VX(`
     Dead bug|Zona lumbar pegada al suelo.
     Bird dog|Brazo y pierna contrarios, sin mover la cadera.
     Bird dog con pausa|2 s estirado.
     Superman|Brazos y piernas arriba, mirada al suelo.
-    Dead bug con banda|Banda sujeta por encima, más tensión en el abdomen.`) },
+    Dead bug con banda|Banda sujeta por encima, más tensión en el abdomen.
+    +Dead bug con kettlebell|Brazos arriba sujetando la pesa.
+    +Bird dog en banco|Sobre un banco: más equilibrio.
+    +Dead bug en polea|Tensión de la polea por encima.
+    +Bird dog con banda|Banda entre mano y pie.`) },
   { re: /russian twist|crunch bicicleta/, ctx: "any", pool: VX(`
     Russian twist con balón|Gira desde el tronco.
     Crunch bicicleta|Codo hacia la rodilla contraria, lento.
     Giro ruso con pies en el suelo|Más estable, mismo giro.
-    Leñador con banda o polea|Gira desde la cadera.`) },
+    Leñador con banda o polea|Gira desde la cadera.
+    +Giro en polea alta a baja|Gira con la cadera.
+    +Russian twist con disco|Pies apoyados si cuesta.
+    +Rotación con landmine|Gira la cadera, brazos estirados.
+    +Crunch lateral en polea|Inclina sin girar.`) },
   { re: /kettlebell swing|push press|thruster|cargada/, ctx: "gym", pool: VX(`
     Kettlebell swing|Empuje de cadera, brazos relajados.
     Push press con mancuernas|Pequeña flexión de piernas y empuja arriba.
     Cargada colgante con mancuernas|Salto y recibe en los hombros.
     Kettlebell swing a una mano|El core no deja girar.
     Thruster con mancuernas|Sentadilla y empuje en un solo gesto.
-    Push press|Barra: flexión rápida y empuje explosivo.`) },
+    Push press|Barra: flexión rápida y empuje explosivo.
+    +Swing con mancuerna|Cadera atrás, empuja fuerte.
+    +Arranque con mancuerna a una mano|Desde abajo, rápido arriba.
+    +Clean con kettlebell|Recibe la pesa en el pecho.
+    +Wall-less thruster ligero|Sentadilla y empuje arriba.
+    +Salto con trap bar ligero|Explosivo, aterriza suave.
+    +Jump squat con mancuernas ligeras|Salta y aterriza controlado.`) },
   { re: /salto vertical|squat jump|pogo|split jumps|caida desde cajon|salto al cajon|tuck jump/, ctx: "gym", pool: VX(`
     Salto vertical con contramovimiento|Brazos arriba y aterriza suave.
     Squat jump (salto desde sentadilla)|Pausa abajo y salta.
@@ -994,14 +1195,26 @@ const FAMILIES = [
     Caída desde cajón y estabiliza|Aterriza y aguanta 2 s.
     Salto al cajón|Sube de un salto y baja andando.
     Salto vertical a una pierna|Aterriza en la misma pierna y estabiliza.
-    Salto con rodillas al pecho|Rodillas arriba, aterrizaje suave.`) },
+    Salto con rodillas al pecho|Rodillas arriba, aterrizaje suave.
+    +Salto al cajón desde sentado|Sin contramovimiento: arranque puro.
+    +Salto de longitud a pies juntos|Aterriza y aguanta.
+    +Salto en profundidad (drop jump)|Cae y rebota rápido. Solo nivel alto.
+    +Salto vertical con banda de asistencia|Más rápido.
+    +Saltos a la valla|Rodillas arriba, contacto corto.
+    +Salto con pausa en sentadilla|Para 2 s abajo y salta.
+    +Saltos de comba dobles|Muñecas rápidas.`) },
   { re: /skater|salto lateral a una pierna|saltos laterales/, ctx: "gym", pool: VX(`
     Skater jumps (salto lateral)|Salta de lado y frena en una pierna.
     Salto lateral a una pierna y estabiliza|Aguanta 2 s al caer.
     Saltos laterales sobre valla|Pies juntos, rápido.
     Salto lateral al cajón|Sube de lado, baja andando.
     Saltos laterales a dos pies sobre línea|Rápidos y cortos.
-    Salto lateral con rebote|Salta, frena y vuelve sin pausa.`) },
+    Salto lateral con rebote|Salta, frena y vuelve sin pausa.
+    +Skater con pausa|Aguanta 2 s al caer.
+    +Salto lateral a cajón bajo|Sube de lado y estabiliza.
+    +Bounds laterales|Saltos largos de un pie al otro.
+    +Saltos laterales en zigzag|Rápidos y cortos.
+    +Salto lateral con giro de 90°|Cae estable.`) },
   { re: /lanzamiento|slam|scoop/, ctx: "gym", pool: VX(`
     Rotación explosiva con landmine|Gira la cadera como en el drive o el revés.
     Leñador de arriba abajo en polea|Explosivo, de arriba a la cadera contraria.
@@ -1020,7 +1233,13 @@ const FAMILIES = [
     Salto lateral y sprint|Salto lateral, frena y sprint.
     Desplazamiento lateral + sprint|Dos pasos laterales y sprint.
     Salida en caída|Déjate caer adelante y arranca.
-    Sprint 5-10-5|5 m, cambio, 10 m, cambio, 5 m.`) },
+    Sprint 5-10-5|5 m, cambio, 10 m, cambio, 5 m.
+    +Sprint 5 m desde sentado|Levántate y sal.
+    +Sprint con cambio de dirección 90°|Frena bajo y sal.
+    +Sprint tras recibir una bola|Reacciona y sal.
+    +Sprint con trineo ligero|Empuje corto y explosivo.
+    +Sprint en cuesta corta|5–10 m, recupera andando.
+    +Sprint de espaldas 5 m|Pasos cortos y rápidos.`) },
   { re: /escalera|split-step \+|split step \+|desplazamiento|pasos cruzados|salida a (bola|pared)|test t|estrella de|atrapar pelota|red-fondo|juego de espejo|hexagono|cuatro esquinas|carioca|reaccion a colores|padel de sombra|caza de pelota|paso cruzado/, ctx: "gym", pool: VX(`
     Escalera de coordinación|Pies rápidos, mirada al frente.
     Split-step + reacción a señal|Split-step y sal hacia donde te indiquen.
@@ -1041,7 +1260,15 @@ const FAMILIES = [
     Pádel de sombra|Golpes sin bola con desplazamiento real.
     Malabares con dos bolas|Coordinación ojo-mano: dos bolas en el aire.
     Botes alternos con la pala|Alterna cara y canto de la pala sin que caiga.
-    Escalera + recepción de bola|Haz la escalera y atrapa la bola que te lanzan.`) },
+    Escalera + recepción de bola|Haz la escalera y atrapa la bola que te lanzan.
+    +Desplazamiento lateral con globo|Mantén el globo en el aire.
+    +Lucha de pies (tag de pies)|Toca los pies del compañero.
+    +Saltos en cuadrado (números)|Salta al número que te digan.
+    +Volea en sombra con desplazamiento|Gesto de volea y vuelve al centro.
+    +Bandeja en sombra y retroceso|Pasos cruzados atrás y bandeja.
+    +Agarrar la pelota de reacción|Bota irregular: atrápala.
+    +Shuffle con cambio a la señal|Cambia de dirección al oír la señal.
+    +Desplazamientos con conos de colores|Ve al color que te digan.`) },
   { re: /movilidad de cadera|gato-camello|perro boca abajo|postura del nino|mejor estiramiento|rotacion toracica|apertura (de pecho|toracica)|estiramiento de (flexor|isquios|pecho)|paloma|mariposa|torsion tumbado|saludo al sol/, ctx: "home", noProg: [], pool: VX(`
     Gato-camello|Columna de arriba abajo, respirando.
     Perro boca abajo|Talones hacia el suelo, espalda larga.
@@ -1065,7 +1292,8 @@ const FAMILIES = [
     Marcha con elevación de rodillas|Brazos coordinados.`) },
 ];
 const FAM_NAMES = new Map(); // nombre → pista y vídeo para ejercicios nuevos
-FAMILIES.forEach((f) => f.pool.forEach((x) => FAM_NAMES.set(plain(x.n), x)));
+FAMILIES.forEach((f) => { f.more = f.pool.filter((x) => x.extra); f.pool = f.pool.filter((x) => !x.extra); });
+FAMILIES.forEach((f) => [...f.pool, ...f.more].forEach((x) => FAM_NAMES.set(plain(x.n), x)));
 function famOf(name, prog) {
   const n = plain(name), ctx = [3, 5].includes(prog) ? "home" : "gym";
   if (prog === 2 && /skierg|remo ergometro|wall ball|sled|burpee|^carrera|zancadas con saco|farmer|bici de aire|progresivos/.test(n)) return null; // estaciones HYROX: siempre igual
@@ -1418,12 +1646,13 @@ function renderPlanCore() {
       ${d.matchWarn ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--danger)"><b>Partido intenso ${d.matchWarn}.</b> Haz esta sesión suave: quita 1 serie a cada ejercicio y no llegues al fallo.</div>` : d.moved ? `<div class="banner" style="margin:10px 16px 0">Sesión cambiada de día para que llegues fresco a tu partido intenso.</div>` : ""}
       ${planProg === 1 ? isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key), true) : ""}
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
-      ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }) => { let [main, extra] = doseAt(i);
-        const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, e1[0]) : null;
+      ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }, ix, arr) => { let [main, extra] = doseAt(i);
+        const nO = arr.slice(0, ix + 1).filter((x) => plain(x.e[0]) === plain(e1[0])).length, ok = nO > 1 ? `${e1[0]} (${nO}.º)` : e1[0];   // 2.º igual en la sesión: clave aparte
+        const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, ok) : null;
         if (ms?.d) { main = ms.d; extra = ""; }   // series y cantidad que puso el entrenador al cambiarlo
         const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : ms?.d && !other ? [t1, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(e1[0])) ldList.push([e[0], main]); return exFin(e1[0], `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? coachTools(e1[0], !!ms) : ""}</div>`); }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
@@ -3171,18 +3400,21 @@ document.addEventListener("click", (e) => {
 const swapKeyOf = (name) => plain(name).slice(0, 80);
 function mySwapOf(who, name) { const m = who?.my_swaps; return m && m[swapKeyOf(name)] || null; }
 // Grupo de ejercicios del mismo tipo: su familia; si no, la familia, isometría o activación que lo contenga
+const baseName = (n) => String(n || "").replace(/ \(\d+\.º\)$/, "");
 function swapPool(name) {
+  name = baseName(name);
   const p = plain(name), has = (pool) => pool.some((x) => plain(x.n) === p);
-  const f = famOf(name, planProg); if (f) return f.pool;
-  const g = FAMILIES.find((x) => has(x.pool)); if (g) return g.pool;
+  const f = famOf(name, planProg); if (f) return [...f.pool, ...(f.more || [])];
+  const g = FAMILIES.find((x) => has(x.pool) || has(x.more || [])); if (g) return [...g.pool, ...(g.more || [])];
   for (const set of Object.values(ISO)) for (const pool of Object.values(set)) if (has(pool)) return pool;
   const act = ACTIV.map((x) => ({ n: x[0], c: x[1] })); if (has(act)) return act;
   if (COMP_NAMES.has(p)) return has(COMP_STR) ? COMP_STR : COMP_ACT;   // semana de competición
   return [];
 }
 function swapOptions(name) {
+  name = baseName(name);
   const pool = swapPool(name); if (!pool.length) return [];
-  return pool.filter((x) => plain(x.n) !== plain(name) && !(planProg === 5 && x.no5) && !(planProg === 1 && /(salto|caida).*cajon/.test(plain(x.n)))).slice(0, 8);
+  return pool.filter((x) => plain(x.n) !== plain(name) && !(planProg === 5 && x.no5) && !(planProg === 1 && /(salto|caida).*cajon/.test(plain(x.n)))).slice(0, 24);
 }
 function swapBtn(orig, swapped) {
   if (!swapped && !me?.is_admin && !swapOptions(orig).length) return "";   // el entrenador siempre puede poner uno personalizado
