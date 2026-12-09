@@ -1272,6 +1272,7 @@ let curWho = null, curOther = false;
 // Cambio elegido por el atleta en una fila de isometría o activación
 function swapRow(e, tag) {
   const ms = mySwapOf(curWho, e[0]);
+  if (ms && !ms.n) return { e, tag: ms.d && !curOther ? [tag, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : tag, orig: e[0], ms: !!ms.d, dd: ms.d || "" };   // solo series
   return ms ? { dd: ms.d || "", e: [ms.n, ms.c || "", e[2], ms.v || ms.n], tag: `Cambiado por ${curOther ? "ti" : "tu entrenador"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
 }
 const swapCell = (orig, ms) => (curWho && me.is_admin && curOther ? coachTools(orig, ms) : "");
@@ -1420,7 +1421,7 @@ function renderPlanCore() {
       ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }) => { let [main, extra] = doseAt(i);
         const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, e1[0]) : null;
         if (ms?.d) { main = ms.d; extra = ""; }   // series y cantidad que puso el entrenador al cambiarlo
-        const e = ms ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : t1;
+        const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : ms?.d && !other ? [t1, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
         const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(e1[0])) ldList.push([e[0], main]); return exFin(e1[0], `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? coachTools(e1[0], !!ms) : ""}</div>`); }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
@@ -3075,10 +3076,10 @@ function compWeekHTML(who, other, wp, week, rowF) {
   // Filas con nota y «Quitar» del entrenador (sin «Cambiar»: son sesiones de la semana de competición)
   const row = (w) => { const ni = noImpact([w[0], w[3] || "", w[1], w[2]], planProg), ww = ni ? [ni[0], w[1], ni[3], ni[1]] : w;
     COMP_NAMES.add(plain(ww[0]));
-    const ms = mySwapOf(who, ww[0]), shown = ms?.n ? [ms.n, ms.d || ww[1], ms.v || ms.n, ms.c || ""] : ww;
+    const ms = mySwapOf(who, ww[0]), shown = ms?.n ? [ms.n, ms.d || ww[1], ms.v || ms.n, ms.c || ""] : ms?.d ? [ww[0], ms.d, ww[2], ww[3]] : ww;
     let h = rowF(shown);
     if (ms?.n && !(me.is_admin && other)) h = h.replace(/<\/div>$/, `<span class="cue" style="color:var(--ball-deep);font-weight:700">Cambiado por tu entrenador</span></div>`);
-    if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], !!ms?.n) + "</div>");
+    if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], !!(ms?.n || ms?.d)) + "</div>");
     return exFin(ww[0], h); };
   const names = cp.comp.map((d) => DOW[d]);
   const list = names.length > 1 ? names.slice(0, -1).join(", ") + " y " + names[names.length - 1] : names[0];
@@ -3195,11 +3196,14 @@ document.addEventListener("click", async (e) => {
   if (b.dataset.swapex != null) {
     const orig = b.dataset.swapex, cur = mySwapOf(who, orig), opts = swapOptions(orig);
     swRoot.innerHTML = `<div class="ve-back" data-swclose="1"></div><div class="ve-sheet" role="dialog" aria-modal="true" aria-label="Cambiar ejercicio" style="max-height:85vh;overflow:auto">
-      <h3 style="margin:0">Cambiar ejercicio</h3>
+      <h3 style="margin:0">Cambiar ejercicio o series</h3>
       <p class="muted" style="font-size:13px;margin:6px 0 10px">En el plan: <b>${esc(orig)}</b>. Elige otro que trabaja lo mismo (por ejemplo, si no tienes la máquina o te molesta). Se cambia en todas las semanas.</p>
-      ${me.is_admin ? `<label class="label" for="sw-d" style="display:block;margin:0 0 4px">Series y cantidad (opcional)</label>
-      <input id="sw-d" maxlength="40" placeholder="Ej.: 3 × 10 · 4 × 30 s · 3 × 8 por pierna" value="${esc(cur?.d || "")}" style="font-size:16px;margin-bottom:6px">
-      <p class="muted" style="font-size:12px;margin:0 0 12px">Si lo dejas vacío, se quedan las del plan. Vale para el ejercicio que elijas abajo o el personalizado.</p>` : ""}
+      ${me.is_admin ? `<div style="border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:14px">
+      <label class="label" for="sw-d" style="display:block;margin:0 0 4px">🔢 Series y repeticiones</label>
+      <input id="sw-d" maxlength="40" placeholder="Ej.: 3 × 10 · 4 × 30 s · 3 × 8 por pierna" value="${esc(cur?.d || "")}" style="font-size:16px;width:100%;box-sizing:border-box">
+      <button class="btn" style="margin-top:8px;width:100%" data-swdose="${esc(orig)}">Guardar solo las series${cur?.n ? "" : " (mismo ejercicio)"}</button>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Vacío = las del plan. Si además eliges otro ejercicio abajo o pones uno personalizado, se guardan con estas series.</p></div>
+      <h3 style="margin:0 0 8px;font-size:16px">⇄ Cambiar por otro ejercicio</h3>` : ""}
       <div style="display:grid;gap:8px">${opts.map((o) => `<button class="btn ghost" style="text-align:left;white-space:normal;${cur && plain(cur.n) === plain(o.n) ? "border:2px solid var(--ball-deep)" : ""}" data-swpick="${esc(o.n)}" data-swc="${esc(o.c || "")}" data-orig="${esc(orig)}"><b>${esc(o.n)}</b><br><span class="muted" style="font-size:13px;font-weight:500">${esc(o.c || "")}</span></button>`).join("") || `<p class="muted">No hay alternativas para este ejercicio.</p>`}</div>
       ${me.is_admin ? `<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
         <h3 style="margin:0;font-size:16px">✍️ Ejercicio personalizado</h3>
@@ -3210,13 +3214,15 @@ document.addEventListener("click", async (e) => {
           <input id="swc-v" type="url" inputmode="url" maxlength="300" placeholder="Enlace del vídeo (opcional)" value="${esc(cur?.own ? cur.v || "" : "")}" style="font-size:16px">
           <button class="btn" data-swcustom="${esc(orig)}">Poner este ejercicio</button>
         </div></div>` : ""}
-      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">${cur && me.is_admin ? `<button class="btn ghost" data-swdose="${esc(orig)}">Guardar solo las series</button>` : ""}${cur ? `<button class="btn" data-swreset="${esc(orig)}">Volver al ejercicio original</button>` : ""}<button class="btn ghost" data-swclose="1">Cancelar</button></div></div>`;
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">${cur ? `<button class="btn" data-swreset="${esc(orig)}">${cur.n ? "Volver al ejercicio y series originales" : "Volver a las series del plan"}</button>` : ""}<button class="btn ghost" data-swclose="1">Cancelar</button></div></div>`;
     return;
   }
   const dIn = () => ($("#sw-d")?.value || "").replace(/[<>]/g, "").trim().slice(0, 40);
   if (b.dataset.swdose != null) {
     const orig = b.dataset.swdose, m = { ...(who.my_swaps || {}) }, k = swapKeyOf(orig), dd = dIn();
-    if (!m[k]) return; m[k] = { ...m[k] }; if (dd) m[k].d = dd; else delete m[k].d;
+    if (!dd && !m[k]) { toast("Escribe las series y repeticiones"); $("#sw-d")?.focus(); return; }
+    m[k] = { ...(m[k] || {}) }; if (dd) m[k].d = dd; else delete m[k].d;
+    if (!m[k].n && !m[k].d) delete m[k];   // sin cambios: vuelve al plan
     await saveSwaps(who, m, b, dd ? "Series guardadas" : "Vuelven las series del plan"); return;
   }
   if (b.dataset.swcustom != null) {
