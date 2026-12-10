@@ -449,7 +449,27 @@ function sideOf(name, dose) {
   return "";
 }
 const sideTag = (name, dose) => { const t = sideOf(name, dose); return t ? ` <small class="side">${t}</small>` : ""; };
-const exRow = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
+// Explicación para los ejercicios que vienen sin ella (calentamientos, día de partido…)
+const CUE_FB = [
+  [/calentamiento dinamico de padel|calentamiento de padel/, "Trote suave por la pista, desplazamientos laterales y hacia atrás, skipping, giros de tronco y golpes en sombra sin bola: drive, revés, volea y remate."],
+  [/calentamiento dinamico|movilidad articular|movilidad dinamica/, "Círculos de tobillos, rodillas, cadera, tronco y hombros, y balanceos de piernas. Suave y sin rebotes."],
+  [/puente de gluteo/, "Tumbado boca arriba, talones cerca del cuerpo. Sube la cadera apretando el glúteo, 1 s arriba y baja despacio."],
+  [/rotacion(es)? (externa )?de hombro con banda/, "Codo pegado al cuerpo a 90°. Gira el antebrazo hacia fuera contra la banda y vuelve lento."],
+  [/rotacion(es)? de hombro/, "Círculos amplios con los brazos hacia delante y hacia atrás, sin forzar."],
+  [/trote suave|carrera suave/, "Ritmo muy cómodo, que puedas hablar."],
+  [/skipping/, "Rodillas arriba, pasos cortos y rápidos, brazos acompañando."],
+  [/talones al gluteo/, "Talón hacia el glúteo, pasos cortos y rápidos."],
+  [/desplazamiento(s)? lateral/, "Pasos laterales rápidos sin cruzar los pies, bajo y con el peso en la punta."],
+  [/golpes en sombra|sombra/, "Gesto completo del golpe sin bola: prepara, golpea y vuelve a la posición de espera."],
+  [/split.?step/, "Saltito pequeño justo cuando el rival golpea y sal rápido hacia la bola."],
+  [/jumping jacks/, "Abre y cierra piernas y brazos a la vez, ritmo constante."],
+  [/sprint/, "Arranca fuerte, corre relajado y vuelve andando."],
+  [/estiramiento/, "Aguanta cada estiramiento sin rebotes, respirando tranquilo."],
+];
+const cueFor = (name, cue) => cue || (CUE_FB.find(([re]) => re.test(plain(name))) || [])[1] || FAM_NAMES.get(plain(name))?.c || "";
+// Ejercicios retirados de todos los planes (p. ej. su vídeo solo mostraba anuncios)
+const HIDE_EX = (n) => /calentamiento dinamico de padel/.test(plain(n));
+const exRow = (w) => { if (HIDE_EX(w[0])) return ""; const c = cueFor(w[0], w[3]); return `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${c ? `<span class="cue">${esc(c)}</span>` : ""}${vid(w[2])}</div>`; };
 function renderTabs() {
   const t = [["plan", "Mi plan"], ["progreso", "Progreso"], ["perfil", "Perfil"]];
   if (me.is_admin) t.unshift(["atletas", "Atletas"]), t.splice(2, 0, ["editor", "Editar plan"]), t.push(["errores", "Errores"]);
@@ -1512,6 +1532,7 @@ function coachTools(orig, ms, noSwap) {
   return `<div class="ex-tools">${gone || noSwap ? "" : swapBtn(orig, ms)}${gone ? "" : `<button type="button" class="vid-edit" data-exnote="${esc(orig)}" aria-label="Nota para este ejercicio">📝 ${note ? "Editar nota" : "Nota"}</button>`}<button type="button" class="vid-edit" data-exdel="${esc(orig)}" aria-label="${gone ? "Volver a poner este ejercicio" : "Quitar este ejercicio"}">${gone ? "↺ Volver a ponerlo" : "🗑 Quitar"}</button></div>`;
 }
 function exFin(orig, html) {
+  if (HIDE_EX(orig)) return "";
   const gone = exGone(orig), coach = me.is_admin && curOther;
   if (gone && !coach) return "";
   const note = exNoteOf(orig);
@@ -3303,10 +3324,10 @@ function compPlan(wp, P0) {
 function compWeekHTML(who, other, wp, week, rowF) {
   const cp = compPlan(wp, P); if (!cp) return "";
   // Filas con nota y «Quitar» del entrenador (sin «Cambiar»: son sesiones de la semana de competición)
-  const row = (w) => { const ni = noImpact([w[0], w[3] || "", w[1], w[2]], planProg), ww = ni ? [ni[0], w[1], ni[3], ni[1]] : w;
+  const row = (w) => { if (HIDE_EX(w[0])) return ""; const ni = noImpact([w[0], w[3] || "", w[1], w[2]], planProg), ww = ni ? [ni[0], w[1], ni[3], ni[1]] : w;
     COMP_NAMES.add(plain(ww[0]));
     const ms = mySwapOf(who, ww[0]), shown = ms?.n ? [ms.n, ms.d || ww[1], ms.v || ms.n, ms.c || ""] : ms?.d ? [ww[0], ms.d, ww[2], ww[3]] : ww;
-    let h = rowF(shown);
+    let h = rowF([shown[0], shown[1], shown[2], cueFor(shown[0], shown[3])]);
     if (ms?.n && !(me.is_admin && other)) h = h.replace(/<\/div>$/, `<span class="cue" style="color:var(--ball-deep);font-weight:700">Cambiado por tu entrenador</span></div>`);
     if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], !!(ms?.n || ms?.d)) + "</div>");
     return exFin(ww[0], h); };
