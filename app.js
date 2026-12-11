@@ -1669,11 +1669,11 @@ function renderPlanCore() {
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
       ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }, ix, arr) => { let [main, extra] = doseAt(i);
         const nO = arr.slice(0, ix + 1).filter((x) => plain(x.e[0]) === plain(e1[0])).length, ok = nO > 1 ? `${e1[0]} (${nO}.º)` : e1[0];   // 2.º igual en la sesión: clave aparte
-        const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, ok) : null;
+        const ms = e1[2] !== "sec" ? mySwapOf(who, ok) : null;
         if (ms?.d) { main = ms.d; extra = ""; }   // series y cantidad que puso el entrenador al cambiarlo
         const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : ms?.d && !other ? [t1, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
@@ -1700,7 +1700,7 @@ function renderPlanCore() {
     ${visibleDays.length || compOn ? `<h2>Calentamiento</h2>
     <div class="day" style="--c:var(--ball-deep)">
       <div class="day-head"><div><div class="label">Antes de cada sesión · ${P.ankle?.length ? "15–20" : "10–15"} min</div><h3>${esc(P.warmTitle || "Foam roller + movilidad")}</h3></div><div class="dose">Ritmo<br>lento</div></div>
-      ${P.warm?.length ? `<div class="sec">${esc(WS[0])}</div>${P.warm.map(row).join("")}` : ""}${P.ankle?.length ? `<div class="sec">${esc(WS[1])}</div>${P.ankle.map(row).join("")}` : ""}${P.mov?.length ? `<div class="sec">${esc(WS[2])}</div>${P.mov.map(row).join("")}` : ""}
+      ${((wr) => `${P.warm?.length ? `<div class="sec">${esc(WS[0])}</div>${P.warm.map(wr).join("")}` : ""}${P.ankle?.length ? `<div class="sec">${esc(WS[1])}</div>${P.ankle.map(wr).join("")}` : ""}${P.mov?.length ? `<div class="sec">${esc(WS[2])}</div>${P.mov.map(wr).join("")}` : ""}`)(coachExRow(row, who, other))}
       <div class="note">${esc(P.warmNote || "Rueda despacio (unos 2–3 cm por segundo) y para 10–20 s en los puntos cargados. Evita rodar sobre articulaciones y zona lumbar. Un tobillo con buena dorsiflexión frena mejor en las salidas laterales y protege rodilla y tendón de Aquiles. Deja al menos 48 h entre la sesión de explosividad y un partido de competición.")}</div>
     </div>
     ${runGoalHTML(who, week, level)}
@@ -3321,16 +3321,20 @@ function compPlan(wp, P0) {
   comp.forEach((d, i) => (out[d] = { t: "match", s: i === 0 || comp[i - 1] !== d - 1 ? M : GEN_COMP.matchday2 }));
   return { comp, first, days: out };
 }
-function compWeekHTML(who, other, wp, week, rowF) {
-  const cp = compPlan(wp, P); if (!cp) return "";
-  // Filas con nota y «Quitar» del entrenador (sin «Cambiar»: son sesiones de la semana de competición)
-  const row = (w) => { if (HIDE_EX(w[0])) return ""; const ni = noImpact([w[0], w[3] || "", w[1], w[2]], planProg), ww = ni ? [ni[0], w[1], ni[3], ni[1]] : w;
+// Fila con «Cambiar», «Nota» y «Quitar» del entrenador para bloques sueltos (calentamiento, semana de competición…)
+function coachExRow(rowF, who, other) {
+  return (w) => { if (HIDE_EX(w[0])) return ""; const ni = noImpact([w[0], w[3] || "", w[1], w[2]], planProg), ww = ni ? [ni[0], w[1], ni[3], ni[1]] : w;
     COMP_NAMES.add(plain(ww[0]));
     const ms = mySwapOf(who, ww[0]), shown = ms?.n ? [ms.n, ms.d || ww[1], ms.v || ms.n, ms.c || ""] : ms?.d ? [ww[0], ms.d, ww[2], ww[3]] : ww;
     let h = rowF([shown[0], shown[1], shown[2], cueFor(shown[0], shown[3])]);
     if (ms?.n && !(me.is_admin && other)) h = h.replace(/<\/div>$/, `<span class="cue" style="color:var(--ball-deep);font-weight:700">Cambiado por tu entrenador</span></div>`);
     if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], !!(ms?.n || ms?.d)) + "</div>");
     return exFin(ww[0], h); };
+}
+function compWeekHTML(who, other, wp, week, rowF) {
+  const cp = compPlan(wp, P); if (!cp) return "";
+  // Filas con nota y «Quitar» del entrenador (sin «Cambiar»: son sesiones de la semana de competición)
+  const row = coachExRow(rowF, who, other);
   const names = cp.comp.map((d) => DOW[d]);
   const list = names.length > 1 ? names.slice(0, -1).join(", ") + " y " + names[names.length - 1] : names[0];
   const ck = (d, t) => ` data-ck="${esc(`${who.id}|${planProg}|${week}|comp-${d}-${t}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`;
