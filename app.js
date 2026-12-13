@@ -38,9 +38,22 @@ const emailOf = (phone) => `${phone}@${EMAIL_DOMAIN}`;
 const passwordOf = (phone, pin) => `zb-${pin}-${phone}`;
 
 // Sesiones hechas: las del plan (sessions_done) y las de carrera añadidas al plan (run_done)
-async function doneRowsFor(id) {
-  const [a, b] = await Promise.all([q(sb.from("sessions_done").select("week,day").eq("user_id", id)), q(sb.from("run_done").select("week,day").eq("user_id", id)).catch(() => [])]);
-  return [...a, ...(b || [])];
+// Con fecha de inicio (custom.start), el plan da la vuelta cada 8 semanas: lo marcado en la vuelta anterior
+// no cuenta como hecho en la nueva (se guarda como «antiguo» para poder volver a marcarlo).
+let staleDone = new Set();
+function cycleStartISO(who) {
+  const st = who?.custom?.start; if (!st || !/^\d{4}-\d{2}-\d{2}$/.test(st)) return null;
+  const [y, m, d] = st.split("-").map(Number), s0 = new Date(y, m - 1, d);
+  const n = Math.max(0, Math.floor((mondayOf() - s0) / (7 * 864e5))), c = new Date(s0); c.setDate(c.getDate() + Math.floor(n / 8) * 56);
+  return isoDay(c);
+}
+async function doneRowsFor(id, who) {
+  const [a, b] = await Promise.all([q(sb.from("sessions_done").select("*").eq("user_id", id)), q(sb.from("run_done").select("*").eq("user_id", id)).catch(() => [])]);
+  const rows = [...a, ...(b || [])], cs = cycleStartISO(who || (typeof athletes !== "undefined" && athletes.find?.((x) => x.id === id)) || (me?.id === id ? me : null));
+  if (!cs) return rows;
+  const out = [];
+  rows.forEach((r) => { const dt = String(r.created_at || r.done_at || r.at || "").slice(0, 10); if (dt && dt < cs) { if (id === me?.id) staleDone.add(`${r.week}-${r.day}`); } else out.push(r); });
+  return out;
 }
 // Enlaces de vídeo: el que haya pegado el entrenador para ese ejercicio; si no, YouTube o una búsqueda
 const VID_OK = /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|vimeo\.com|drive\.google\.com)\//i;
@@ -421,7 +434,7 @@ async function start(opts = {}) {
     if (isActive(me)) {
       planProg = myProg();
       P = await loadProgram(planProg);
-      const s = await doneRowsFor(me.id);
+      staleDone = new Set(); const s = await doneRowsFor(me.id, me);
       done = {}; s.forEach((r) => (done[`${r.week}-${r.day}`] = true));
       week = autoWeek();
     }
@@ -2229,7 +2242,7 @@ async function renderAthlete() {
   $("#app").innerHTML = `<p class="muted" style="margin-top:24px">Cargando ficha…</p>`;
   let r, s;
   let prog = null;
-  try { [r, s, prog] = await Promise.all([fetchRecords(a.id), doneRowsFor(a.id), loadProgram(a.program_id || 1).catch(() => null)]); }
+  try { [r, s, prog] = await Promise.all([fetchRecords(a.id), doneRowsFor(a.id, a), loadProgram(a.program_id || 1).catch(() => null)]); }
   catch (e) { $("#app").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (tab !== "atletas" || openId !== a.id) return;
   if (!detail || detail.a.id !== a.id || !detail.sched) detail = { a, sched: { ...(a.schedule || {}) }, custom: JSON.parse(JSON.stringify(a.custom || {})), open: new Set() };
@@ -2460,7 +2473,12 @@ document.addEventListener("click", async (e) => {
     if (t.dataset.done) {
       const [w, d] = t.dataset.done.split("|"); t.disabled = true;
       let on;
-      try { on = await rpc(d.startsWith("run_") ? "toggle_run_session" : "toggle_session", { p_week: +w, p_day: d }); }
+      const fn = d.startsWith("run_") ? "toggle_run_session" : "toggle_session";
+      try {
+        on = await rpc(fn, { p_week: +w, p_day: d });
+        // Marca de la vuelta anterior: el primer toque la borra; el segundo la marca para esta vuelta
+        if (!on && staleDone.has(`${w}-${d}`)) { staleDone.delete(`${w}-${d}`); on = await rpc(fn, { p_week: +w, p_day: d }); }
+      }
       catch (err) { t.disabled = false; toast(err.message || "No se ha podido marcar la sesión"); return; }
       if (on) done[`${w}-${d}`] = true; else delete done[`${w}-${d}`];
       renderProgress(); return renderPlan();
@@ -2578,7 +2596,7 @@ document.addEventListener("click", async (e) => {
     }
     if (t.dataset.planGeneral) { lastViewed = viewAs; viewAs = null; viewKey = ""; return renderPlan(); }
     if (t.dataset.ficha) { openId = t.dataset.ficha; detail = null; return go("atletas"); }
-    if (t.dataset.planAth) { const a = athletes.find((x) => x.id === t.dataset.planAth); if (a) { viewAs = a; viewDone = {}; try { (await doneRowsFor(a.id)).forEach((r) => (viewDone[`${r.week}-${r.day}`] = true)); } catch (_) {} } viewKey = ""; return renderPlan(); }
+    if (t.dataset.planAth) { const a = athletes.find((x) => x.id === t.dataset.planAth); if (a) { viewAs = a; viewDone = {}; try { (await doneRowsFor(a.id, a)).forEach((r) => (viewDone[`${r.week}-${r.day}`] = true)); } catch (_) {} } viewKey = ""; return renderPlan(); }
     if (t.dataset.planProg) { if (viewAs) lastViewed = viewAs; viewAs = null; viewKey = ""; const id = +t.dataset.planProg; t.disabled = true; const d = await loadProgram(id); if (!d) { t.disabled = false; return toast("Ese programa todavía no existe en la base de datos"); } planProg = id; P = d; renderTabs(); return renderPlan(); }
     if (t.dataset.compProg) { const id = +t.dataset.compProg; t.disabled = true; const d = await loadProgram(id); if (!d) { t.disabled = false; return toast("Ese programa todavía no existe en la base de datos"); } planProg = id; P = d; renderTabs(); return renderCompetition(); }
     if (t.id === "back") { openId = null; detail = null; return renderAthletes(); }
