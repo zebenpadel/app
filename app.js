@@ -1621,7 +1621,9 @@ function renderPlanCore() {
   const p = phaseOf(week);
   const WS = P.warmSecs || ["1 · Foam roller", "2 · Movilidad de tobillo (dorsiflexión)", (P.ankle?.length ? 3 : 2) + " · Movilidad y activación"];
   const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
-  const curW = autoWeek(who, D), whoW = { ...who, week_plan: effWP(who, week === curW) };
+  const curW = autoWeek(who, D), nextW = (curW % 8) + 1;
+  wkOff = week === nextW && nextW !== curW ? 1 : 0;   // el panel «Tu semana» sigue a la semana del plan que miras
+  const whoW = { ...who, week_plan: week === curW ? effWP(who, true) : wkOff ? effWP(who, true, 1) : effWP(who, false) };
   let SD = sessionsFor(P, whoW, week);
   if (addonOf(who) && !addonRender) SD = SD.concat(runSessions(whoW, week, level, p));
   const byDow = SD.map((d) => dowOf(d));
@@ -1681,7 +1683,7 @@ function renderPlanCore() {
       <div class="note">${esc(d.note)}</div>
       <div class="done-row">${addonRender ? `<span class="pill">🏃 Sesión de carrera</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
   }).join("");
-  const wpC = effWP(who, true), compOn = week === curW && !addonRender && (wpC.comp || []).length > 0;
+  const wpC = effWP(who, true, wkOff), compOn = (week === curW || wkOff === 1) && !addonRender && (wpC.comp || []).length > 0;
   const daysOut = compOn ? compWeekHTML(who, other, wpC, week, row) : days;
   const lastA = me.is_admin && !other ? lastViewed : null;
   const progPick = me.is_admin && !other ? `<div class="chips" style="margin-top:10px">${Object.entries(PROGRAMS).map(([id, n]) => `<button class="chip" data-plan-prog="${id}" aria-pressed="${+id === planProg}">${esc(n)}</button>`).join("")}</div>${lastA ? `<button class="btn ghost sm" style="margin-top:10px" data-plan-ath="${esc(lastA.id)}">Ver el plan de ${esc(lastA.name)}</button>` : ""}` : "";
@@ -2122,13 +2124,15 @@ function healthHTML(a) {
   return goal + wk + weekPlanHTML(a) + inj + wt;
 }
 // ---- Semana de cada lunes: el atleta puede cambiar sus días de esta semana desde Mi plan ----
-const mondayISO = () => { const d = new Date(); d.setDate(d.getDate() - todayDow()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// off = 0 esta semana, 1 la semana que viene (para preparar la programación con antelación)
+let wkOff = 0;
+const mondayISO = (off = 0) => { const d = new Date(); d.setDate(d.getDate() - todayDow() + 7 * off); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 function pruneWeeks(weeks) {
   const keep = Object.keys(weeks || {}).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort().slice(-4);
   return Object.fromEntries(keep.map((k) => [k, weeks[k]]));
 }
-function effWP(who, isCur) {
-  const b = who?.week_plan || {}, ov = isCur ? b.weeks?.[mondayISO()] : null;
+function effWP(who, isCur, off = 0) {
+  const b = who?.week_plan || {}, ov = isCur ? b.weeks?.[mondayISO(off)] : null;
   return ov ? { fis: ov.fis || {}, pad: ov.pad || {}, run: ov.run || {}, comp: Array.isArray(ov.comp) ? ov.comp : [], thisWeek: true } : { fis: b.fis || {}, pad: b.pad || {}, run: b.run || {}, comp: [] };
 }
 let wkEdit = false;
@@ -2147,42 +2151,51 @@ function weekSummary(wp, autoRun) {
 }
 function myWeekPanel(who, other, curW) {
   const padel = (+(who.program_id) || 1) === 1;
-  const mon = new Date(mondayISO() + "T12:00:00"), sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+  const off = wkOff, mon = new Date(mondayISO(off) + "T12:00:00"), sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+  const wkTabs = `<div class="row" role="group" aria-label="Qué semana" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">
+    <button class="btn sm${off ? " ghost" : ""}" data-wkoff="0" aria-pressed="${!off}">Esta semana</button>
+    <button class="btn sm${off ? "" : " ghost"}" data-wkoff="1" aria-pressed="${!!off}">📅 Semana que viene</button></div>`;
+  const esta = off ? "la semana que viene" : "esta semana";
   const f = (d) => `${d.getDate()} ${["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][d.getMonth()]}`;
-  const wp = effWP(who, true), has = Object.keys(wp.fis).length || Object.keys(wp.pad).length || Object.keys(wp.run).length;
+  const wp = effWP(who, true, off), has = Object.keys(wp.fis).length || Object.keys(wp.pad).length || Object.keys(wp.run).length;
   const ad = addonOf(who), km = ad?.prog === 7 ? "10 km" : "5 km";
   const runL = ad ? runDayList({ ...who, week_plan: wp }) : [], autoRun = ad ? Object.fromEntries(runL.map((v) => [v, wp.fis?.[v] || wp.run?.[v] || ""])) : null;
-  const head = `<h3>${other ? "Su semana" : "Tu semana"} · del ${f(mon)} al ${f(sun)}</h3>`;
-  const sub = `<p class="muted" style="font-size:13px;margin:4px 0 0">${wp.thisWeek ? (other ? "Cambiada para esta semana." : "Cambiada para esta semana.") : has ? (other ? "Su semana habitual (no la ha cambiado esta semana)." : "Tu semana habitual. Si esta semana es distinta, cámbiala.") : (other ? "Todavía no ha puesto sus días." : "Pon tus días de esta semana para colocar bien tu plan.")} Se aplica a la semana ${wkLabel(curW)} del plan.</p>`;
-  const monday = todayDow() === 0 && !wp.thisWeek;
+  const head = `${wkTabs}<h3>${off ? "Semana que viene" : other ? "Su semana" : "Tu semana"} · del ${f(mon)} al ${f(sun)}</h3>`;
+  curW = off ? (curW % 8) + 1 : curW;
+  const sub = `<p class="muted" style="font-size:13px;margin:4px 0 0">${wp.thisWeek ? (other ? `Cambiada para ${esta}.` : `Cambiada para ${esta}.`) : has ? (other ? `Su semana habitual (no la ha cambiado para ${esta}).` : `Tu semana habitual. Si ${esta} es distinta, cámbiala.`) : (other ? "Todavía no ha puesto sus días." : "Pon tus días de esta semana para colocar bien tu plan.")} Se aplica a la semana ${wkLabel(curW)} del plan.</p>`;
+  const monday = !off && todayDow() === 0 && !wp.thisWeek;
   if (!wkEdit) return `<div class="panel" style="margin-top:14px${monday ? ";border:2px solid var(--ball-deep)" : ""}">${monday ? `<div class="label" style="color:var(--ball-deep)">Es lunes · revisa ${other ? "su" : "tu"} semana</div>` : ""}${head}${sub}
     ${(wp.comp || []).length ? `<div class="label" style="color:var(--danger);margin-top:8px">🏆 Semana de competición</div>` : ""}
     <div style="margin-top:8px;font-size:15px">${weekSummary(wp, autoRun)}</div>${ad ? `<p class="muted" style="font-size:13px;margin:6px 0 0">🏃 Carrera ${km}: después de 2 días seguidos de físico, el 3.º es carrera; el sábado también.</p>` : ""}
-    <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn sm" data-wkedit="1">${other ? (has ? "Cambiar su semana" : "Poner sus días de esta semana") : has ? "Cambiar mi semana" : "Poner mis días"}</button>${wp.thisWeek ? `<button class="btn ghost sm" data-wkreset="1">${other ? "Volver a su semana habitual" : "Volver a mi semana habitual"}</button>` : ""}</div></div>`;
+    <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn sm" data-wkedit="1">${other ? (has ? "Cambiar su semana" : `Poner sus días de ${esta}`) : has ? "Cambiar mi semana" : "Poner mis días"}</button>${wp.thisWeek ? `<button class="btn ghost sm" data-wkreset="1">${other ? "Volver a su semana habitual" : "Volver a mi semana habitual"}</button>` : ""}</div></div>`;
   const chips = (cls, has2) => `<span class="pick days" style="margin-top:6px">${DOW_SHORT.map((d, i) => `<label class="pick-i"><input type="checkbox" class="${cls}" value="${i}" ${has2(i) ? "checked" : ""}> ${d}</label>`).join("")}</span>`;
   const compOn = (wp.comp || []).length > 0;
   return `<div class="panel" style="margin-top:14px">${head}
-    <label class="pick-i comp-tg" style="margin-top:10px"><input type="checkbox" id="f-comp" ${compOn ? "checked" : ""}> 🏆 Esta semana ${other ? "tiene" : "tengo"} competición</label>
+    <label class="pick-i comp-tg" style="margin-top:10px"><input type="checkbox" id="f-comp" ${compOn ? "checked" : ""}> 🏆 ${off ? "La semana que viene" : "Esta semana"} ${other ? "tiene" : "tengo"} competición</label>
     <div class="field full" id="f-comp-box" style="margin-top:10px" ${compOn ? "" : "hidden"}><span class="label">¿Qué días ${other ? "compite" : "compites"}? (días de partido de la competición)</span>${chips("f-cdia", (i) => (wp.comp || []).includes(i))}
       <span class="muted" style="display:block;font-size:13px;margin-top:8px">Abajo marca los días que ${other ? "puede" : "puedes"} entrenar físico. Esa semana el plan cambia: sesiones cortas para llegar fresco, activación antes de competir y recuperación después.</span></div>
-    <div class="field full" style="margin-top:10px"><span class="label" id="f-fis-lbl">${compOn ? `¿Qué días ${other ? "puede" : "puedes"} entrenar físico esta semana? Marca los días y la hora` : ad ? "Días de entreno (físico y carrera) y hora" : "Días de físico y hora"}</span>${chips("f-fdia", (i) => i in wp.fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(wp.fis)}</div></div>
+    <div class="field full" style="margin-top:10px"><span class="label" id="f-fis-lbl">${compOn ? `¿Qué días ${other ? "puede" : "puedes"} entrenar físico ${esta}? Marca los días y la hora` : ad ? "Días de entreno (físico y carrera) y hora" : "Días de físico y hora"}</span>${chips("f-fdia", (i) => i in wp.fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(wp.fis)}</div></div>
     ${padel ? `<div class="field full" style="margin-top:12px"><span class="label">Días de pádel: tipo de partido y hora</span>${chips("f-pdia", (i) => i in wp.pad)}<div class="wk-rows" id="f-pad-rows">${padRows(wp.pad)}</div>
       <span class="muted" style="display:block;font-size:13px;margin-top:8px"><b>Técnico:</b> clase, entreno o partido suave. <b>Intenso:</b> partido de competición o muy exigente.</span></div>` : ""}
     ${ad && !compOn ? `<p class="muted" style="font-size:13px;margin:8px 0 0">🏃 Marca todos tus días de entreno. Después de 2 días seguidos de físico, el 3.º será carrera ${km}; el sábado también.</p>` : ""}
-    <div class="row" style="margin-top:14px;gap:8px"><button class="btn" data-wksave="1">Guardar esta semana</button><button class="btn ghost" data-wkcancel="1">Cancelar</button></div>
-    <p class="muted" style="font-size:13px;margin:8px 0 0">${other ? "Solo cambia esta semana. Su semana habitual se cambia en su ficha → Editar datos." : "Solo cambia esta semana. Tu semana habitual sigue en Perfil → Mis datos."}</p></div>`;
+    <div class="row" style="margin-top:14px;gap:8px"><button class="btn" data-wksave="1">Guardar ${esta}</button><button class="btn ghost" data-wkcancel="1">Cancelar</button></div>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">${other ? `Solo cambia ${esta}. Su semana habitual se cambia en su ficha → Editar datos.` : `Solo cambia ${esta}. Tu semana habitual sigue en Perfil → Mis datos.`}</p></div>`;
 }
 async function saveMyWeek(reset) {
   const who = me.is_admin && viewAs ? viewAs : me;
-  const base = who.week_plan || {}, weeks = { ...(base.weeks || {}) }, mon = mondayISO();
+  const base = who.week_plan || {}, weeks = { ...(base.weeks || {}) }, mon = mondayISO(wkOff);
   if (!reset && $("#f-comp")?.checked && !document.querySelector(".f-cdia:checked")) throw new Error("Marca qué días compites");
   if (reset) delete weeks[mon]; else weeks[mon] = readWeek();
   const plan = { fis: base.fis || {}, pad: base.pad || {} }; if (base.run) plan.run = base.run; const pw = pruneWeeks(weeks); if (Object.keys(pw).length) plan.weeks = pw;
   await rpc("save_week_plan", { p_user: who.id, p_plan: plan });
-  who.week_plan = plan; const al = athletes.find((x) => x.id === who.id); if (al) al.week_plan = plan; wkEdit = false; toast(reset ? "Vuelve a la semana habitual" : "Semana guardada"); renderPlan();
+  who.week_plan = plan; const al = athletes.find((x) => x.id === who.id); if (al) al.week_plan = plan; wkEdit = false; toast(reset ? "Vuelve a la semana habitual" : wkOff ? "Semana que viene guardada" : "Semana guardada"); renderPlan();
 }
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-wkedit],[data-wkcancel],[data-wksave],[data-wkreset]"); if (!t) return;
+  const t = e.target.closest("[data-wkedit],[data-wkcancel],[data-wksave],[data-wkreset],[data-wkoff]"); if (!t) return;
+  if (t.dataset.wkoff != null) {   // cambia también la semana del plan que se ve debajo
+    const who = me.is_admin && viewAs ? viewAs : me, cw = autoWeek(who, me.is_admin && viewAs ? viewDone : done);
+    wkEdit = false; week = +t.dataset.wkoff ? (cw % 8) + 1 : cw; store.set("zb-week", week); return renderPlan();
+  }
   if (t.dataset.wkedit) { wkEdit = true; return renderPlan(); }
   if (t.dataset.wkcancel) { wkEdit = false; return renderPlan(); }
   t.disabled = true;
@@ -3353,7 +3366,7 @@ function compWeekHTML(who, other, wp, week, rowF) {
       ${x.note ? `<div class="note">${esc(x.note)}</div>` : ""}</article>`;
   }).join("");
   const noFis = !Object.keys(wp.fis || {}).some((d) => !cp.comp.includes(+d));
-  return `<div class="banner" style="margin-top:14px;border-left:4px solid var(--danger)">🏆 <b>Semana de competición: ${esc(list)}.</b> Esta semana ${other ? "su" : "tu"} plan cambia: sesiones cortas para llegar fresco${cp.first < 6 ? " y recuperación después" : ""}. La semana que viene vuelve el plan normal.</div>
+  return `<div class="banner" style="margin-top:14px;border-left:4px solid var(--danger)">🏆 <b>Semana de competición: ${esc(list)}.</b> ${wkOff ? "La semana que viene" : "Esta semana"} ${other ? "su" : "tu"} plan cambia: sesiones cortas para llegar fresco${cp.first < 6 ? " y recuperación después" : ""}. La semana que viene vuelve el plan normal.</div>
     ${noFis ? `<p class="muted" style="font-size:14px;margin:10px 0 0">${other ? "No ha marcado" : "No has marcado"} días de físico esta semana: solo ${other ? "tiene" : "tienes"} la activación antes de competir.</p>` : ""}${cards}`;
 }
 
