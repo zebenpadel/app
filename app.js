@@ -41,6 +41,7 @@ const passwordOf = (phone, pin) => `zb-${pin}-${phone}`;
 // Con fecha de inicio (custom.start), el plan da la vuelta cada 8 semanas: lo marcado en la vuelta anterior
 // no cuenta como hecho en la nueva (se guarda como «antiguo» para poder volver a marcarlo).
 let staleDone = new Set();
+const STALE = {};   // por atleta: «semana-día» hechas en la vuelta anterior (para ver la semana pasada)
 function cycleStartISO(who) {
   const st = who?.custom?.start; if (!st || !/^\d{4}-\d{2}-\d{2}$/.test(st)) return null;
   const [y, m, d] = st.split("-").map(Number), s0 = new Date(y, m - 1, d);
@@ -52,7 +53,7 @@ async function doneRowsFor(id, who) {
   const rows = [...a, ...(b || [])], cs = cycleStartISO(who || (typeof athletes !== "undefined" && athletes.find?.((x) => x.id === id)) || (me?.id === id ? me : null));
   if (!cs) return rows;
   const out = [];
-  rows.forEach((r) => { const dt = String(r.created_at || r.done_at || r.at || "").slice(0, 10); if (dt && dt < cs) { if (id === me?.id) staleDone.add(`${r.week}-${r.day}`); } else out.push(r); });
+  rows.forEach((r) => { const dt = String(r.created_at || r.done_at || r.at || "").slice(0, 10); if (dt && dt < cs) { (STALE[id] = STALE[id] || new Set()).add(`${r.week}-${r.day}`); if (id === me?.id) staleDone.add(`${r.week}-${r.day}`); } else out.push(r); });
   return out;
 }
 // Enlaces de vídeo: el que haya pegado el entrenador para ese ejercicio; si no, YouTube o una búsqueda
@@ -1623,7 +1624,8 @@ function renderPlanCore() {
     return;
   }
   if (!P) { $("#app").innerHTML = lockedCard(); return; }
-  const D = other ? viewDone : done, sch = other ? (who.schedule || null) : undefined;
+  const D0 = other ? viewDone : done, sch = other ? (who.schedule || null) : undefined;
+  let D = D0;
   const k0 = other ? who.id + "|" + planProg : "me";
   if (k0 !== viewKey && !addonRender) { viewKey = k0; week = autoWeek(who, D); selDow = todayDow(); }
   const dowOf = (d) => dowOfS(d, sch);
@@ -1634,9 +1636,11 @@ function renderPlanCore() {
   const p = phaseOf(week);
   const WS = P.warmSecs || ["1 · Foam roller", "2 · Movilidad de tobillo (dorsiflexión)", (P.ankle?.length ? 3 : 2) + " · Movilidad y activación"];
   const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
-  const curW = autoWeek(who, D), nextW = (curW % 8) + 1;
-  wkOff = week === nextW && nextW !== curW ? 1 : 0;   // el panel «Tu semana» sigue a la semana del plan que miras
-  const whoW = { ...who, week_plan: week === curW ? effWP(who, true) : wkOff ? effWP(who, true, 1) : effWP(who, false) };
+  const curW = autoWeek(who, D0), nextW = (curW % 8) + 1, prevW = curW === 1 ? 8 : curW - 1;
+  wkOff = week === nextW && nextW !== curW ? 1 : week === prevW && prevW !== curW ? -1 : 0;   // el panel «Tu semana» sigue a la semana del plan que miras
+  if (wkOff === 1 && nextW < curW) D = Object.fromEntries(Object.entries(D0).filter(([k]) => !k.startsWith(nextW + "-")));   // la que viene empieza vuelta nueva: sin marcas viejas
+  if (wkOff === -1 && prevW > curW) { D = { ...D0 }; (STALE[who.id] || new Set()).forEach((k) => { if (k.startsWith(prevW + "-")) D[k] = true; }); }   // la pasada era de la vuelta anterior
+  const whoW = { ...who, week_plan: week === curW ? effWP(who, true) : wkOff ? effWP(who, true, wkOff) : effWP(who, false) };
   let SD = sessionsFor(P, whoW, week);
   if (addonOf(who) && !addonRender) SD = SD.concat(runSessions(whoW, week, level, p));
   const byDow = SD.map((d) => dowOf(d));
@@ -1696,7 +1700,7 @@ function renderPlanCore() {
       <div class="note">${esc(d.note)}</div>
       <div class="done-row">${addonRender ? `<span class="pill">🏃 Sesión de carrera</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
   }).join("");
-  const wpC = effWP(who, true, wkOff), compOn = (week === curW || wkOff === 1) && !addonRender && (wpC.comp || []).length > 0;
+  const wpC = effWP(who, true, wkOff), compOn = (week === curW || wkOff !== 0) && !addonRender && (wpC.comp || []).length > 0;
   const daysOut = compOn ? compWeekHTML(who, other, wpC, week, row) : days;
   const lastA = me.is_admin && !other ? lastViewed : null;
   const progPick = me.is_admin && !other ? `<div class="chips" style="margin-top:10px">${Object.entries(PROGRAMS).map(([id, n]) => `<button class="chip" data-plan-prog="${id}" aria-pressed="${+id === planProg}">${esc(n)}</button>`).join("")}</div>${lastA ? `<button class="btn ghost sm" style="margin-top:10px" data-plan-ath="${esc(lastA.id)}">Ver el plan de ${esc(lastA.name)}</button>` : ""}` : "";
@@ -2166,15 +2170,20 @@ function myWeekPanel(who, other, curW) {
   const padel = (+(who.program_id) || 1) === 1;
   const off = wkOff, mon = new Date(mondayISO(off) + "T12:00:00"), sun = new Date(mon); sun.setDate(mon.getDate() + 6);
   const wkTabs = `<div class="row" role="group" aria-label="Qué semana" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">
-    <button class="btn sm${off ? " ghost" : ""}" data-wkoff="0" aria-pressed="${!off}">Esta semana</button>
-    <button class="btn sm${off ? "" : " ghost"}" data-wkoff="1" aria-pressed="${!!off}">📅 Semana que viene</button></div>`;
-  const esta = off ? "la semana que viene" : "esta semana";
+    <button class="btn sm${off === -1 ? "" : " ghost"}" data-wkoff="-1" aria-pressed="${off === -1}">⬅ Semana pasada</button>
+    <button class="btn sm${off === 0 ? "" : " ghost"}" data-wkoff="0" aria-pressed="${off === 0}">Esta semana</button>
+    <button class="btn sm${off === 1 ? "" : " ghost"}" data-wkoff="1" aria-pressed="${off === 1}">📅 Semana que viene</button></div>`;
+  const esta = off === 1 ? "la semana que viene" : off === -1 ? "la semana pasada" : "esta semana";
   const f = (d) => `${d.getDate()} ${["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][d.getMonth()]}`;
   const wp = effWP(who, true, off), has = Object.keys(wp.fis).length || Object.keys(wp.pad).length || Object.keys(wp.run).length;
   const ad = addonOf(who), km = ad?.prog === 7 ? "10 km" : "5 km";
   const runL = ad ? runDayList({ ...who, week_plan: wp }) : [], autoRun = ad ? Object.fromEntries(runL.map((v) => [v, wp.fis?.[v] || wp.run?.[v] || ""])) : null;
-  const head = `${wkTabs}<h3>${off ? "Semana que viene" : other ? "Su semana" : "Tu semana"} · del ${f(mon)} al ${f(sun)}</h3>`;
-  curW = off ? (curW % 8) + 1 : curW;
+  const head = `${wkTabs}<h3>${off === 1 ? "Semana que viene" : off === -1 ? "Semana pasada" : other ? "Su semana" : "Tu semana"} · del ${f(mon)} al ${f(sun)}</h3>`;
+  curW = off === 1 ? (curW % 8) + 1 : off === -1 ? (curW === 1 ? 8 : curW - 1) : curW;
+  if (off === -1) return `<div class="panel" style="margin-top:14px">${head}
+    <p class="muted" style="font-size:13px;margin:4px 0 0">Semana ${wkLabel(curW)} del plan. Abajo ${other ? "tienes lo que le tocó" : "tienes lo que te tocó"}: cada sesión con ✓ si se marcó como hecha y, en cada ejercicio, «✓ Hecho» o «Sin marcar». Úsalo para no repetir ejercicios.</p>
+    ${(wp.comp || []).length ? `<div class="label" style="color:var(--danger);margin-top:8px">🏆 Fue semana de competición</div>` : ""}
+    <div style="margin-top:8px;font-size:15px">${weekSummary(wp, autoRun)}</div></div>`;
   const sub = `<p class="muted" style="font-size:13px;margin:4px 0 0">${wp.thisWeek ? (other ? `Cambiada para ${esta}.` : `Cambiada para ${esta}.`) : has ? (other ? `Su semana habitual (no la ha cambiado para ${esta}).` : `Tu semana habitual. Si ${esta} es distinta, cámbiala.`) : (other ? "Todavía no ha puesto sus días." : "Pon tus días de esta semana para colocar bien tu plan.")} Se aplica a la semana ${wkLabel(curW)} del plan.</p>`;
   const monday = !off && todayDow() === 0 && !wp.thisWeek;
   if (!wkEdit) return `<div class="panel" style="margin-top:14px${monday ? ";border:2px solid var(--ball-deep)" : ""}">${monday ? `<div class="label" style="color:var(--ball-deep)">Es lunes · revisa ${other ? "su" : "tu"} semana</div>` : ""}${head}${sub}
@@ -2207,7 +2216,7 @@ document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-wkedit],[data-wkcancel],[data-wksave],[data-wkreset],[data-wkoff]"); if (!t) return;
   if (t.dataset.wkoff != null) {   // cambia también la semana del plan que se ve debajo
     const who = me.is_admin && viewAs ? viewAs : me, cw = autoWeek(who, me.is_admin && viewAs ? viewDone : done);
-    wkEdit = false; week = +t.dataset.wkoff ? (cw % 8) + 1 : cw; store.set("zb-week", week); return renderPlan();
+    const o = +t.dataset.wkoff; wkEdit = false; week = o === 1 ? (cw % 8) + 1 : o === -1 ? (cw === 1 ? 8 : cw - 1) : cw; showAllDays = o !== 0; store.set("zb-week", week); return renderPlan();
   }
   if (t.dataset.wkedit) { wkEdit = true; return renderPlan(); }
   if (t.dataset.wkcancel) { wkEdit = false; return renderPlan(); }
