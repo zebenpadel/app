@@ -1594,7 +1594,14 @@ function runDays(n, who0, mainP, mainProg) {
 }
 // "Mi plan" con pestañas: plan principal y carrera extra
 const addonTried = new Set();
+// Tus ejercicios personalizados (biblioteca del entrenador): salen en «Cambiar» para cualquier atleta
+let CUSTOM_EX = [], cxState = 0;
+function loadCustomEx() {
+  if (cxState || !me?.is_admin) return; cxState = 1;
+  q(sb.from("custom_ex").select("name,cue,video").order("name").limit(500)).then((r) => { CUSTOM_EX = (r || []).map((x) => ({ n: x.name, c: x.cue || "", v: x.video || "" })); cxState = 2; }).catch(() => { cxState = 2; });
+}
 function loadVids() {
+  loadCustomEx();
   if (vidsState) return; vidsState = 1;
   q(sb.from("video_links").select("q,url").limit(2000))
     .then((r) => { (r || []).forEach((x) => (VIDS[x.q] = x.url)); vidsState = 2; if (Object.keys(VIDS).length && tab === "plan") renderPlan(); })
@@ -3526,7 +3533,13 @@ function swapBtn(orig, swapped) {
 }
 const swRoot = document.createElement("div"); document.body.appendChild(swRoot);
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-swapex],[data-swpick],[data-swreset],[data-swclose],[data-swcustom],[data-swdose]"); if (!b) return;
+  const b = e.target.closest("[data-swapex],[data-swpick],[data-swreset],[data-swclose],[data-swcustom],[data-swdose],[data-cxdel]"); if (!b) return;
+  if (b.dataset.cxdel != null) {   // borrar de «Tus ejercicios» (no se quita a quien ya lo tenga puesto)
+    if (!me?.is_admin) return; const n = b.dataset.cxdel; b.disabled = true;
+    try { await q(sb.from("custom_ex").delete().eq("name", n)); CUSTOM_EX = CUSTOM_EX.filter((x) => x.n !== n); b.closest(".row")?.remove(); toast("Borrado de tus ejercicios"); }
+    catch (err) { b.disabled = false; toast(err.message || "No se ha podido borrar"); }
+    return;
+  }
   const who = me.is_admin && viewAs && tab === "plan" ? viewAs : me;
   if (b.dataset.swclose) { swRoot.innerHTML = ""; return; }
   if (b.dataset.swapex != null) {
@@ -3540,6 +3553,9 @@ document.addEventListener("click", async (e) => {
       <button class="btn" style="margin-top:8px;width:100%" data-swdose="${esc(orig)}">Guardar solo las series${cur?.n ? "" : " (mismo ejercicio)"}</button>
       <p class="muted" style="font-size:12px;margin:6px 0 0">Vacío = las del plan. Si además eliges otro ejercicio abajo o pones uno personalizado, se guardan con estas series.</p></div>
       <h3 style="margin:0 0 8px;font-size:16px">⇄ Cambiar por otro ejercicio</h3>` : ""}
+      ${me.is_admin && CUSTOM_EX.length ? `<div style="margin-bottom:14px">
+        <h3 style="margin:0 0 8px;font-size:16px">⭐ Tus ejercicios</h3>
+        <div style="display:grid;gap:8px">${CUSTOM_EX.map((o) => `<div class="row" style="gap:6px;align-items:stretch"><button class="btn ghost" style="flex:1;text-align:left;white-space:normal;${cur && plain(cur.n) === plain(o.n) ? "border:2px solid var(--ball-deep)" : ""}" data-swpick="${esc(o.n)}" data-swc="${esc(o.c || "")}" data-swv="${esc(o.v || "")}" data-orig="${esc(orig)}"><b>${esc(o.n)}</b>${o.v ? " ▶" : ""}${o.c ? `<br><span class="muted" style="font-size:13px;font-weight:500">${esc(o.c)}</span>` : ""}</button><button class="btn ghost sm" data-cxdel="${esc(o.n)}" aria-label="Borrar ${esc(o.n)} de tus ejercicios">✕</button></div>`).join("")}</div></div>` : ""}
       <div style="display:grid;gap:8px">${opts.map((o) => `<button class="btn ghost" style="text-align:left;white-space:normal;${cur && plain(cur.n) === plain(o.n) ? "border:2px solid var(--ball-deep)" : ""}" data-swpick="${esc(o.n)}" data-swc="${esc(o.c || "")}" data-orig="${esc(orig)}"><b>${esc(o.n)}</b><br><span class="muted" style="font-size:13px;font-weight:500">${esc(o.c || "")}</span></button>`).join("") || `<p class="muted">No hay alternativas para este ejercicio.</p>`}</div>
       ${me.is_admin ? `<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
         <h3 style="margin:0;font-size:16px">✍️ Ejercicio personalizado</h3>
@@ -3567,11 +3583,14 @@ document.addEventListener("click", async (e) => {
     if (!n) { toast("Escribe el nombre del ejercicio"); $("#swc-n")?.focus(); return; }
     if (v && !VID_OK.test(v)) { toast("El enlace del vídeo tiene que ser de YouTube, Instagram, TikTok, Vimeo o Google Drive"); $("#swc-v")?.focus(); return; }
     const m = { ...(who.my_swaps || {}) }, dd = dIn(); m[swapKeyOf(orig)] = { n, c, own: 1, ...(v ? { v: v.slice(0, 300) } : {}), ...(dd ? { d: dd } : {}) };
-    await saveSwaps(who, m, b, "Ejercicio personalizado puesto");
+    // a tu biblioteca (para elegirlo con otros atletas) y su vídeo, por nombre, para todos
+    q(sb.from("custom_ex").upsert({ name: n, cue: c || null, video: v ? v.slice(0, 300) : null })).then(() => { CUSTOM_EX = [...CUSTOM_EX.filter((x) => plain(x.n) !== plain(n)), { n, c, v }].sort((a, z) => a.n.localeCompare(z.n)); }).catch(() => toast("Se ha puesto, pero no se ha podido guardar en «Tus ejercicios»"));
+    if (v) { const vk = vKey(null, n); VIDS[vk] = v; q(sb.from("video_links").upsert({ q: vk, url: v, updated_at: new Date().toISOString() })).catch(() => {}); }
+    await saveSwaps(who, m, b, "Ejercicio personalizado puesto y guardado en «Tus ejercicios»");
     return;
   }
   const orig = b.dataset.orig ?? b.dataset.swreset, m = { ...(who.my_swaps || {}) }, k = swapKeyOf(orig);
-  if (b.dataset.swpick != null) { const dd = dIn(); m[k] = { n: b.dataset.swpick.slice(0, 80), c: (b.dataset.swc || "").slice(0, 200), ...(dd ? { d: dd } : {}) }; } else delete m[k];
+  if (b.dataset.swpick != null) { const dd = dIn(); m[k] = { n: b.dataset.swpick.slice(0, 80), c: (b.dataset.swc || "").slice(0, 200), ...(b.dataset.swv && VID_OK.test(b.dataset.swv) ? { v: b.dataset.swv.slice(0, 300) } : {}), ...(dd ? { d: dd } : {}) }; } else delete m[k];
   await saveSwaps(who, m, b, b.dataset.swpick != null ? "Ejercicio cambiado" : "Vuelve el ejercicio original");
 });
 async function saveSwaps(who, m, b, msg) {
