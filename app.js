@@ -1658,8 +1658,8 @@ function renderPlanCore() {
       let i = SD.findIndex((x) => x.key === k);
       if (i < 0) { const b0 = P.days.find((x) => x.key === k); if (!b0) return; SD.push({ ...b0, title: String(b0.title || "").replace(/^Día \d+\s*·\s*/i, "") }); i = SD.length - 1; }
       const from = dowOf(SD[i]), j = SD.findIndex((x, n) => n !== i && dowOf(x) === d);
-      if (j >= 0) Object.assign(SD[j], { fixDay: from >= 0 ? from : undefined, when: from >= 0 ? DOW[from] : SD[j].when });
-      Object.assign(SD[i], { fixDay: d, when: DOW[d], hora: whoW.week_plan?.fis?.[d] || SD[i].hora });
+      if (j >= 0) Object.assign(SD[j], { fixDay: from >= 0 ? from : undefined, when: from >= 0 ? DOW[from] : SD[j].when, picked: from >= 0 });
+      Object.assign(SD[i], { fixDay: d, when: DOW[d], hora: whoW.week_plan?.fis?.[d] || SD[i].hora, picked: true });   // movida: sus checks de ejercicio empiezan de cero en el día nuevo
     });
   }
   const byDow = SD.map((d) => dowOf(d));
@@ -1697,7 +1697,7 @@ function renderPlanCore() {
     const doseParts = String(d.doseOv || P.dose[d.key][level][p]).split("|");
     const doseAt = (i) => personalDose(pz, doseParts[Math.min(i, doseParts.length - 1)]);
     const k = `${week}-${d.key}`; const isDone = !!D[k]; const ldList = [];
-    return `<article class="day"${addonRender && other ? "" : ` data-ck="${esc(`${who.id}|${planProg}|${week}|${d.key}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`} style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
+    return `<article class="day"${addonRender && other ? "" : ` data-ck="${esc(`${who.id}|${planProg}|${week}|${d.key}${d.picked ? "@" + d.fixDay : ""}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`} style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
       <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}${d.hora && dowOf(d) === d.fisDay ? ` · ${esc(d.hora)} h` : who.runHours?.[dowOf(d)] ? ` · ${esc(who.runHours[dowOf(d)])} h` : ""}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
       <button type="button" class="dose dose-btn" data-timer-rest="${esc(d.restOv || P.rest[d.key][p])}" aria-label="Abrir el reloj con este descanso">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}<span class="dose-clock">⏱ Reloj</span></button></div>
       ${d.matchSub ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--ball)"><b>Partido intenso ${d.matchSub}.</b> Hoy no toca explosividad: la cambiamos por agilidad y coordinación suave para que llegues fresco.</div>` : ""}
@@ -1721,7 +1721,7 @@ function renderPlanCore() {
   };
   const days = visibleDays.map(dayCard).join("");
   const wpC = effWP(who, true, wkOff), compOn = (week === curW || wkOff !== 0) && !addonRender && (wpC.comp || []).length > 0;
-  const progCard = (key, dow) => { const b0 = SD.find((x) => x.key === key) || P.days.find((x) => x.key === key); return b0 ? dayCard({ ...b0, fixDay: dow, when: DOW[dow], hora: wpC.fis?.[dow] || b0.hora, matchSub: false, matchWarn: false, moved: false }) : ""; };
+  const progCard = (key, dow) => { const b0 = SD.find((x) => x.key === key) || P.days.find((x) => x.key === key); return b0 ? dayCard({ ...b0, fixDay: dow, when: DOW[dow], hora: wpC.fis?.[dow] || b0.hora, matchSub: false, matchWarn: false, moved: false, picked: true }) : ""; };
   const daysOut = compOn ? compWeekHTML(who, other, wpC, week, row, progCard) : days;
   const lastA = me.is_admin && !other ? lastViewed : null;
   const progPick = me.is_admin && !other ? `<div class="chips" style="margin-top:10px">${Object.entries(PROGRAMS).map(([id, n]) => `<button class="chip" data-plan-prog="${id}" aria-pressed="${+id === planProg}">${esc(n)}</button>`).join("")}</div>${lastA ? `<button class="btn ghost sm" style="margin-top:10px" data-plan-ath="${esc(lastA.id)}">Ver el plan de ${esc(lastA.name)}</button>` : ""}` : "";
