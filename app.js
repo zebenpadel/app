@@ -2156,7 +2156,7 @@ function effWP(who, isCur, off = 0) {
   const b = who?.week_plan || {}, ov = isCur ? b.weeks?.[mondayISO(off)] : null;
   return ov ? { fis: ov.fis || {}, pad: ov.pad || {}, run: ov.run || {}, comp: Array.isArray(ov.comp) ? ov.comp : [], thisWeek: true } : { fis: b.fis || {}, pad: b.pad || {}, run: b.run || {}, comp: [] };
 }
-let wkEdit = false;
+let wkEdit = false, wkCompOpen = false;   // wkCompOpen: abrir directamente con «competición» marcada
 function weekSummary(wp, autoRun) {
   const out = [], run = (wp.comp || []).length ? {} : Object.keys(wp.run || {}).length ? wp.run : autoRun || {};
   for (let i = 0; i < 7; i++) {
@@ -2193,9 +2193,9 @@ function myWeekPanel(who, other, curW) {
   if (!wkEdit) return `<div class="panel" style="margin-top:14px${monday ? ";border:2px solid var(--ball-deep)" : ""}">${monday ? `<div class="label" style="color:var(--ball-deep)">Es lunes · revisa ${other ? "su" : "tu"} semana</div>` : ""}${head}${sub}
     ${(wp.comp || []).length ? `<div class="label" style="color:var(--danger);margin-top:8px">🏆 Semana de competición</div>` : ""}
     <div style="margin-top:8px;font-size:15px">${weekSummary(wp, autoRun)}</div>${ad ? `<p class="muted" style="font-size:13px;margin:6px 0 0">🏃 Carrera ${km}: después de 2 días seguidos de físico, el 3.º es carrera; el sábado también.</p>` : ""}
-    <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn sm" data-wkedit="1">${other ? (has ? "Cambiar su semana" : `Poner sus días de ${esta}`) : has ? "Cambiar mi semana" : "Poner mis días"}</button>${wp.thisWeek ? `<button class="btn ghost sm" data-wkreset="1">${other ? "Volver a su semana habitual" : "Volver a mi semana habitual"}</button>` : ""}</div></div>`;
+    <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">${(wp.comp || []).length ? "" : `<button class="btn sm" data-wkedit="1" data-wkcomp="1" style="background:var(--danger);border-color:var(--danger);color:#fff">🏆 Semana de competición</button>`}<button class="btn sm" data-wkedit="1">${other ? (has ? "Cambiar su semana" : `Poner sus días de ${esta}`) : has ? "Cambiar mi semana" : "Poner mis días"}</button>${wp.thisWeek ? `<button class="btn ghost sm" data-wkreset="1">${other ? "Volver a su semana habitual" : "Volver a mi semana habitual"}</button>` : ""}</div></div>`;
   const chips = (cls, has2) => `<span class="pick days" style="margin-top:6px">${DOW_SHORT.map((d, i) => `<label class="pick-i"><input type="checkbox" class="${cls}" value="${i}" ${has2(i) ? "checked" : ""}> ${d}</label>`).join("")}</span>`;
-  const compOn = (wp.comp || []).length > 0;
+  const compOn = (wp.comp || []).length > 0 || wkCompOpen;
   return `<div class="panel" style="margin-top:14px">${head}
     <label class="pick-i comp-tg" style="margin-top:10px"><input type="checkbox" id="f-comp" ${compOn ? "checked" : ""}> 🏆 ${off ? "La semana que viene" : "Esta semana"} ${other ? "tiene" : "tengo"} competición</label>
     <div class="field full" id="f-comp-box" style="margin-top:10px" ${compOn ? "" : "hidden"}><span class="label">¿Qué días ${other ? "compite" : "compites"}? (días de partido de la competición)</span>${chips("f-cdia", (i) => (wp.comp || []).includes(i))}
@@ -2214,7 +2214,7 @@ async function saveMyWeek(reset) {
   if (reset) delete weeks[mon]; else weeks[mon] = readWeek();
   const plan = { fis: base.fis || {}, pad: base.pad || {} }; if (base.run) plan.run = base.run; const pw = pruneWeeks(weeks); if (Object.keys(pw).length) plan.weeks = pw;
   await rpc("save_week_plan", { p_user: who.id, p_plan: plan });
-  who.week_plan = plan; const al = athletes.find((x) => x.id === who.id); if (al) al.week_plan = plan; wkEdit = false; toast(reset ? "Vuelve a la semana habitual" : wkOff ? "Semana que viene guardada" : "Semana guardada"); renderPlan();
+  who.week_plan = plan; const al = athletes.find((x) => x.id === who.id); if (al) al.week_plan = plan; wkEdit = false; wkCompOpen = false; toast(reset ? "Vuelve a la semana habitual" : wkOff ? "Semana que viene guardada" : "Semana guardada"); renderPlan();
 }
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-wkedit],[data-wkcancel],[data-wksave],[data-wkreset],[data-wkoff]"); if (!t) return;
@@ -2222,8 +2222,8 @@ document.addEventListener("click", async (e) => {
     const who = me.is_admin && viewAs ? viewAs : me, cw = autoWeek(who, me.is_admin && viewAs ? viewDone : done);
     const o = +t.dataset.wkoff; wkEdit = false; week = o === 1 ? (cw % 8) + 1 : o === -1 ? (cw === 1 ? 8 : cw - 1) : cw; showAllDays = o !== 0; store.set("zb-week", week); return renderPlan();
   }
-  if (t.dataset.wkedit) { wkEdit = true; return renderPlan(); }
-  if (t.dataset.wkcancel) { wkEdit = false; return renderPlan(); }
+  if (t.dataset.wkedit) { wkEdit = true; wkCompOpen = !!t.dataset.wkcomp; renderPlan(); if (wkCompOpen) setTimeout(() => $("#f-comp-box")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60); return; }
+  if (t.dataset.wkcancel) { wkEdit = false; wkCompOpen = false; return renderPlan(); }
   t.disabled = true;
   try { await saveMyWeek(!!t.dataset.wkreset); } catch (err) { toast(err.message || "No se ha podido guardar"); t.disabled = false; }
 });
