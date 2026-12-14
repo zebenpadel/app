@@ -63,13 +63,16 @@ async function doneRowsFor(id, who) {
 // Enlaces de vídeo: el que haya pegado el entrenador para ese ejercicio; si no, YouTube o una búsqueda
 const VID_OK = /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|vimeo\.com|drive\.google\.com)\//i;
 const VIDS = {}; let vidsState = 0;   // 0 sin cargar · 1 cargando · 2 cargados
-function videoUrl(q) {
+// Tu vídeo se guarda por NOMBRE del ejercicio («n:nombre»): vale para todos los atletas y en todos los programas donde salga.
+const vKey = (q, name) => (name ? "n:" + String(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim().slice(0, 150) : String(q || ""));
+const vMine = (q, name) => { const k = vKey(q, name); return VIDS[k] && VID_OK.test(VIDS[k]) ? VIDS[k] : VIDS[String(q || "")] && VID_OK.test(VIDS[String(q || "")]) ? VIDS[String(q || "")] : ""; };
+function videoUrl(q, name) {
   q = String(q || "");
-  if (VIDS[q] && VID_OK.test(VIDS[q])) return VIDS[q];
-  if (VID_OK.test(q)) return q;   // enlace directo (también el de un ejercicio personalizado)
+  if (VID_OK.test(q)) return q;   // enlace directo (el de un ejercicio personalizado de un atleta)
+  const m = vMine(q, name); if (m) return m;
   return "https://www.youtube.com/results?search_query=" + encodeURIComponent(q);
 }
-const vid = (q) => `<a class="vid" data-q="${esc(String(q || ""))}" href="${esc(videoUrl(q))}" target="_blank" rel="noopener noreferrer">▶ Ver vídeo${VIDS[String(q || "")] && me?.is_admin ? " ★" : ""}</a>${me?.is_admin ? `<button type="button" class="vid-edit" data-vedit="${esc(String(q || ""))}" aria-label="Poner mi vídeo para este ejercicio">✏️ Mi vídeo</button>` : ""}`;
+const vid = (q, name) => `<a class="vid" data-q="${esc(vKey(q, name))}" href="${esc(videoUrl(q, name))}" target="_blank" rel="noopener noreferrer">▶ Ver vídeo${vMine(q, name) && me?.is_admin ? " ★" : ""}</a>${me?.is_admin ? `<button type="button" class="vid-edit" data-vedit="${esc(vKey(q, name))}" data-vold="${esc(String(q || ""))}" data-vname="${esc(name || q || "")}" aria-label="Poner mi vídeo para este ejercicio">✏️ Mi vídeo</button>` : ""}`;
 
 // ---------- Estado ----------
 let sb = null;
@@ -487,7 +490,7 @@ const CUE_FB = [
 const cueFor = (name, cue) => cue || (CUE_FB.find(([re]) => re.test(plain(name))) || [])[1] || FAM_NAMES.get(plain(name))?.c || "";
 // Ejercicios retirados de todos los planes (p. ej. su vídeo solo mostraba anuncios)
 const HIDE_EX = (n) => /calentamiento dinamico de padel/.test(plain(n));
-const exRow = (w) => { if (HIDE_EX(w[0])) return ""; const c = cueFor(w[0], w[3]); return `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${c ? `<span class="cue">${esc(c)}</span>` : ""}${vid(w[2])}</div>`; };
+const exRow = (w) => { if (HIDE_EX(w[0])) return ""; const c = cueFor(w[0], w[3]); return `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${c ? `<span class="cue">${esc(c)}</span>` : ""}${vid(w[2], w[0])}</div>`; };
 function renderTabs() {
   const t = [["plan", "Mi plan"], ["progreso", "Progreso"], ["perfil", "Perfil"]];
   if (me.is_admin) t.unshift(["atletas", "Atletas"]), t.splice(2, 0, ["editor", "Editar plan"]), t.push(["errores", "Errores"]);
@@ -1523,7 +1526,7 @@ const ACTIV = [
 function activHTML(pz, w) {
   const a = ACTIV[(w * 2) % ACTIV.length], b = ACTIV[(w * 2 + 1) % ACTIV.length], used = new Set();
   const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms, dd }, i) => exFin(orig,
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${dd ? esc(dd) : `2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>`}${sideTag(e[0], dd || [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3])}${swapCell(orig, ms)}</div>`)).join("");
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${dd ? esc(dd) : `2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>`}${sideTag(e[0], dd || [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3], e[0])}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">Activación explosiva · antes de la fuerza</div>${rows}` : "";
 }
 // Pádel: ¿juega ese día? (lo que marcó en su semana; si no, los días de pádel de su ficha)
@@ -1567,7 +1570,7 @@ function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const dose = prep ? (phase === 3 ? "2 × 30 s" : "2–3 × 30–45 s") : (ISO_DOSE[phase] || ISO_DOSE[0])[prog === 5 ? 1 : 0];
   const used = new Set();
   const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms, dd }) => exFin(orig,
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dd || dose)}${sideTag(e[0], dd || dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico")}${swapCell(orig, ms)}</div>`)).join("");
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dd || dose)}${sideTag(e[0], dd || dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico", e[0] + " isométrico")}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">${prep ? "Isometría de preparación · sin llegar al fallo, 1–2 min y empiezas" : "Isometría · al final de la sesión"}</div>${rows}` : "";
 }
 function i18nToday() { const d = new Date(); return "Hoy es " + DOW[todayDow()].toLowerCase() + ", " + d.getDate() + " de " + ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][d.getMonth()]; }
@@ -1639,7 +1642,7 @@ function renderPlanCore() {
   week = Math.min(8, Math.max(1, +week || 1));
   const p = phaseOf(week);
   const WS = P.warmSecs || ["1 · Foam roller", "2 · Movilidad de tobillo (dorsiflexión)", (P.ankle?.length ? 3 : 2) + " · Movilidad y activación"];
-  const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
+  const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2], w[0])}</div>`;
   const curW = autoWeek(who, D0), nextW = (curW % 8) + 1, prevW = curW === 1 ? 8 : curW - 1;
   wkOff = !(me.is_admin && other) ? 0 : week === nextW && nextW !== curW ? 1 : week === prevW && prevW !== curW ? -1 : 0;   // el atleta solo ve su semana   // el panel «Tu semana» sigue a la semana del plan que miras
   if (wkOff === 1 && nextW < curW) D = Object.fromEntries(Object.entries(D0).filter(([k]) => !k.startsWith(nextW + "-")));   // la que viene empieza vuelta nueva: sin marcas viejas
@@ -1696,7 +1699,7 @@ function renderPlanCore() {
         if (ms?.d) { main = ms.d; extra = ""; }   // series y cantidad que puso el entrenador al cambiarlo
         const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : ms?.d && !other ? [t1, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3], e[0])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
@@ -3194,17 +3197,19 @@ document.addEventListener("click", async (e) => {
   document.head.appendChild(st); })();
 const veRoot = document.createElement("div"); document.body.appendChild(veRoot);
 function veClose() { veRoot.innerHTML = ""; }
-function veApply(qq) { document.querySelectorAll("a.vid").forEach((a) => { if (a.dataset.q === qq) { a.href = videoUrl(qq); a.textContent = "▶ Ver vídeo" + (VIDS[qq] ? " ★" : ""); } }); }
+let veOld = "";
+function veApply(qq) { document.querySelectorAll("a.vid").forEach((a) => { if (a.dataset.q === qq) { a.href = VIDS[qq] || a.href; a.textContent = "▶ Ver vídeo" + (VIDS[qq] ? " ★" : ""); } }); if (!VIDS[qq] && tab === "plan") renderPlan(); }
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-vedit],[data-vesave],[data-vedel],[data-veclose]"); if (!b || !me?.is_admin) return;
   if (b.dataset.vedit != null) {
-    const qq = b.dataset.vedit;
+    const qq = b.dataset.vedit, old = b.dataset.vold || "", nm = b.dataset.vname || qq, curV = VIDS[qq] || VIDS[old] || "";
+    veOld = old;
     veRoot.innerHTML = `<div class="ve-back" data-veclose="1"></div><div class="ve-sheet" role="dialog" aria-modal="true" aria-label="Mi vídeo para este ejercicio">
       <h3 style="margin:0">Tu vídeo para este ejercicio</h3>
-      <p class="muted" style="font-size:13px;margin:6px 0 10px">Ejercicio: <b>${esc(qq)}</b>. Pega el enlace (YouTube, Instagram, TikTok, Vimeo o Google Drive). Lo verán todos tus atletas en este ejercicio.</p>
+      <p class="muted" style="font-size:13px;margin:6px 0 10px">Ejercicio: <b>${esc(nm)}</b>. Pega el enlace (YouTube, Instagram, TikTok, Vimeo o Google Drive). Se queda guardado para <b>todos tus atletas</b>, en cualquier programa y semana donde salga este ejercicio.</p>
       <label class="label" for="ve-url">Enlace del vídeo</label>
-      <input id="ve-url" type="url" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(VIDS[qq] || "")}">
-      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-vesave="${esc(qq)}">Guardar</button>${VIDS[qq] ? `<button class="btn ghost" data-vedel="${esc(qq)}">Quitar mi vídeo</button>` : ""}<button class="btn ghost" data-veclose="1">Cancelar</button></div>
+      <input id="ve-url" type="url" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(curV)}">
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-vesave="${esc(qq)}">Guardar</button>${curV ? `<button class="btn ghost" data-vedel="${esc(qq)}">Quitar mi vídeo</button>` : ""}<button class="btn ghost" data-veclose="1">Cancelar</button></div>
       <p class="muted" style="font-size:12px;margin:10px 0 0">Si lo quitas, vuelve a salir el vídeo automático.</p></div>`;
     setTimeout(() => $("#ve-url")?.focus(), 50); return;
   }
@@ -3218,6 +3223,7 @@ document.addEventListener("click", async (e) => {
       VIDS[qq] = url; toast("Vídeo guardado");
     } else {
       await q(sb.from("video_links").delete().eq("q", qq));
+      if (veOld && veOld !== qq && VIDS[veOld]) { await q(sb.from("video_links").delete().eq("q", veOld)).catch(() => {}); delete VIDS[veOld]; }
       delete VIDS[qq]; toast("Vuelve el vídeo automático");
     }
     veApply(qq); veClose();
