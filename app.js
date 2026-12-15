@@ -652,7 +652,8 @@ function personalEx(pz, dayKey, v, i, e, used) {
 // Series y repeticiones con los ajustes (series ±, intensidad moderada)
 function personalDose(pz, dose) {
   let [main, extra] = String(dose).split(" · ");
-  if (pz.sets) main = main.replace(/^(\d+)(?=\s*(?:[×x]\s*\d|series\b))/, (m, n) => String(Math.min(6, Math.max(1, +n + pz.sets))));
+  // Ajuste de series del objetivo o del entrenador: nunca baja de 2 series (si el plan ya trae 1, se queda en 1)
+  if (pz.sets) main = main.replace(/^(\d+)(?=\s*(?:[×x]\s*\d|series\b))/, (m, n) => String(Math.min(6, Math.max(Math.min(2, +n), +n + pz.sets))));
   if (pz.cap && extra) extra = extra.replace(/RPE\s*(\d+)(–\d+)?/g, (m, a, b) => (+a >= 8 || (b && +b.slice(1) >= 8) ? "RPE 6–7" : m)).replace(/\d+(–\d+)?\s*%\s*1RM/g, "carga moderada");
   return [main, extra];
 }
