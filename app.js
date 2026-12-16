@@ -38,20 +38,41 @@ const emailOf = (phone) => `${phone}@${EMAIL_DOMAIN}`;
 const passwordOf = (phone, pin) => `zb-${pin}-${phone}`;
 
 // Sesiones hechas: las del plan (sessions_done) y las de carrera añadidas al plan (run_done)
-async function doneRowsFor(id) {
-  const [a, b] = await Promise.all([q(sb.from("sessions_done").select("week,day").eq("user_id", id)), q(sb.from("run_done").select("week,day").eq("user_id", id)).catch(() => [])]);
-  return [...a, ...(b || [])];
+// Con fecha de inicio (custom.start), el plan da la vuelta cada 8 semanas: lo marcado en la vuelta anterior
+// no cuenta como hecho en la nueva (se guarda como «antiguo» para poder volver a marcarlo).
+let staleDone = new Set();
+const STALE = {};   // por atleta: «semana-día» hechas en la vuelta anterior (para ver la semana pasada)
+function cycleStartISO(who) {
+  const st = who?.custom?.start; if (!st || !/^\d{4}-\d{2}-\d{2}$/.test(st)) return null;
+  const [y, m, d] = st.split("-").map(Number), s0 = new Date(y, m - 1, d);
+  const n = Math.max(0, Math.floor((mondayOf() - s0) / (7 * 864e5))), c = new Date(s0); c.setDate(c.getDate() + Math.floor(n / 8) * 56);
+  return isoDay(c);
+}
+async function doneRowsFor(id, who) {
+  const [a, b] = await Promise.all([q(sb.from("sessions_done").select("*").eq("user_id", id)), q(sb.from("run_done").select("*").eq("user_id", id)).catch(() => [])]);
+  const w0 = who || (typeof athletes !== "undefined" && athletes.find?.((x) => x.id === id)) || (me?.id === id ? me : null);
+  const rows = [...a, ...(b || [])], cs = cycleStartISO(w0);
+  if (!cs) return rows;
+  // Semana del plan por calendario: en la 2.ª vuelta (o más), lo marcado en semanas que aún no han llegado es de la vuelta anterior
+  const [y, m, d] = w0.custom.start.split("-").map(Number), nW = Math.max(0, Math.floor((mondayOf() - new Date(y, m - 1, d)) / (7 * 864e5)));
+  const lap = Math.floor(nW / 8), curCal = (nW % 8) + 1;
+  const out = [];
+  rows.forEach((r) => { const dt = String(r.created_at || r.done_at || r.at || "").slice(0, 10); if ((dt && dt < cs) || (lap >= 1 && +r.week > curCal)) { (STALE[id] = STALE[id] || new Set()).add(`${r.week}-${r.day}`); if (id === me?.id) staleDone.add(`${r.week}-${r.day}`); } else out.push(r); });
+  return out;
 }
 // Enlaces de vídeo: el que haya pegado el entrenador para ese ejercicio; si no, YouTube o una búsqueda
 const VID_OK = /^https:\/\/([a-z0-9-]+\.)*(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|vimeo\.com|drive\.google\.com)\//i;
 const VIDS = {}; let vidsState = 0;   // 0 sin cargar · 1 cargando · 2 cargados
-function videoUrl(q) {
+// Tu vídeo se guarda por NOMBRE del ejercicio («n:nombre»): vale para todos los atletas y en todos los programas donde salga.
+const vKey = (q, name) => (name ? "n:" + String(name).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim().slice(0, 150) : String(q || ""));
+const vMine = (q, name) => { const k = vKey(q, name); return VIDS[k] && VID_OK.test(VIDS[k]) ? VIDS[k] : VIDS[String(q || "")] && VID_OK.test(VIDS[String(q || "")]) ? VIDS[String(q || "")] : ""; };
+function videoUrl(q, name) {
   q = String(q || "");
-  if (VIDS[q] && VID_OK.test(VIDS[q])) return VIDS[q];
-  if (VID_OK.test(q)) return q;   // enlace directo (también el de un ejercicio personalizado)
+  if (VID_OK.test(q)) return q;   // enlace directo (el de un ejercicio personalizado de un atleta)
+  const m = vMine(q, name); if (m) return m;
   return "https://www.youtube.com/results?search_query=" + encodeURIComponent(q);
 }
-const vid = (q) => `<a class="vid" data-q="${esc(String(q || ""))}" href="${esc(videoUrl(q))}" target="_blank" rel="noopener noreferrer">▶ Ver vídeo${VIDS[String(q || "")] && me?.is_admin ? " ★" : ""}</a>${me?.is_admin ? `<button type="button" class="vid-edit" data-vedit="${esc(String(q || ""))}" aria-label="Poner mi vídeo para este ejercicio">✏️ Mi vídeo</button>` : ""}`;
+const vid = (q, name) => `<a class="vid" data-q="${esc(vKey(q, name))}" href="${esc(videoUrl(q, name))}" target="_blank" rel="noopener noreferrer">▶ Ver vídeo${vMine(q, name) && me?.is_admin ? " ★" : ""}</a>${me?.is_admin ? `<button type="button" class="vid-edit" data-vedit="${esc(vKey(q, name))}" data-vold="${esc(String(q || ""))}" data-vname="${esc(name || q || "")}" aria-label="Poner mi vídeo para este ejercicio">✏️ Mi vídeo</button>` : ""}`;
 
 // ---------- Estado ----------
 let sb = null;
@@ -421,7 +442,7 @@ async function start(opts = {}) {
     if (isActive(me)) {
       planProg = myProg();
       P = await loadProgram(planProg);
-      const s = await doneRowsFor(me.id);
+      staleDone = new Set(); const s = await doneRowsFor(me.id, me);
       done = {}; s.forEach((r) => (done[`${r.week}-${r.day}`] = true));
       week = autoWeek();
     }
@@ -449,7 +470,27 @@ function sideOf(name, dose) {
   return "";
 }
 const sideTag = (name, dose) => { const t = sideOf(name, dose); return t ? ` <small class="side">${t}</small>` : ""; };
-const exRow = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
+// Explicación para los ejercicios que vienen sin ella (calentamientos, día de partido…)
+const CUE_FB = [
+  [/calentamiento dinamico de padel|calentamiento de padel/, "Trote suave por la pista, desplazamientos laterales y hacia atrás, skipping, giros de tronco y golpes en sombra sin bola: drive, revés, volea y remate."],
+  [/calentamiento dinamico|movilidad articular|movilidad dinamica/, "Círculos de tobillos, rodillas, cadera, tronco y hombros, y balanceos de piernas. Suave y sin rebotes."],
+  [/puente de gluteo/, "Tumbado boca arriba, talones cerca del cuerpo. Sube la cadera apretando el glúteo, 1 s arriba y baja despacio."],
+  [/rotacion(es)? (externa )?de hombro con banda/, "Codo pegado al cuerpo a 90°. Gira el antebrazo hacia fuera contra la banda y vuelve lento."],
+  [/rotacion(es)? de hombro/, "Círculos amplios con los brazos hacia delante y hacia atrás, sin forzar."],
+  [/trote suave|carrera suave/, "Ritmo muy cómodo, que puedas hablar."],
+  [/skipping/, "Rodillas arriba, pasos cortos y rápidos, brazos acompañando."],
+  [/talones al gluteo/, "Talón hacia el glúteo, pasos cortos y rápidos."],
+  [/desplazamiento(s)? lateral/, "Pasos laterales rápidos sin cruzar los pies, bajo y con el peso en la punta."],
+  [/golpes en sombra|sombra/, "Gesto completo del golpe sin bola: prepara, golpea y vuelve a la posición de espera."],
+  [/split.?step/, "Saltito pequeño justo cuando el rival golpea y sal rápido hacia la bola."],
+  [/jumping jacks/, "Abre y cierra piernas y brazos a la vez, ritmo constante."],
+  [/sprint/, "Arranca fuerte, corre relajado y vuelve andando."],
+  [/estiramiento/, "Aguanta cada estiramiento sin rebotes, respirando tranquilo."],
+];
+const cueFor = (name, cue) => cue || (CUE_FB.find(([re]) => re.test(plain(name))) || [])[1] || FAM_NAMES.get(plain(name))?.c || "";
+// Ejercicios retirados de todos los planes (p. ej. su vídeo solo mostraba anuncios)
+const HIDE_EX = (n) => /calentamiento dinamico de padel/.test(plain(n));
+const exRow = (w) => { if (HIDE_EX(w[0])) return ""; const c = cueFor(w[0], w[3]); return `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${c ? `<span class="cue">${esc(c)}</span>` : ""}${vid(w[2], w[0])}</div>`; };
 function renderTabs() {
   const t = [["plan", "Mi plan"], ["progreso", "Progreso"], ["perfil", "Perfil"]];
   if (me.is_admin) t.unshift(["atletas", "Atletas"]), t.splice(2, 0, ["editor", "Editar plan"]), t.push(["errores", "Errores"]);
@@ -513,7 +554,10 @@ const INJ_RULES = {
   ],
   hombro: [
     [/press militar|press de hombro|push press|arnold|elevacion lateral|elevaciones laterales|wall ball|thruster|overhead|sobre la cabeza|fondos|dominada|pullover|skierg/, [X("Rotación externa de hombro con banda", "Codo pegado al cuerpo, sin dolor. Fortalece el hombro mientras se recupera.", "rotación externa hombro banda"), X("Elevación en Y tumbada boca abajo", "Brazos en Y, sin peso o muy ligero, sin dolor.", "y raise boca abajo"), X("Retracción escapular con banda", "Junta las escápulas sin subir los hombros.", "retracción escapular banda")]],
-    [/press banca|flexion|press de pecho|press inclinado|aperturas|cruce de poleas|pec deck|floor press|press plano/, X("Press en el suelo con agarre neutro", "Mancuernas ligeras y palmas enfrentadas. Para si duele.", "floor press agarre neutro")],
+    [/press banca|flexion|press de pecho|press inclinado|aperturas|cruce de poleas|pec deck|floor press|press plano/, [X("Press en el suelo con agarre neutro", "Mancuernas ligeras y palmas enfrentadas. Para si duele.", "floor press agarre neutro"),
+      X("Press de pecho en máquina con agarre neutro", "Peso ligero y recorrido corto, sin dolor.", "press pecho máquina agarre neutro"),
+      X("Press con mancuerna a una mano en el suelo", "Una mano cada vez, codo a 45°. Para si duele.", "floor press una mano mancuerna"),
+      X("Flexiones con manos elevadas en banco", "Inclinado para cargar menos el hombro. Para si duele.", "flexiones inclinadas banco")]],
     [/jalon|remo invertido|burpee|toques de hombro/, X("Face pull con banda", "Codos altos, peso ligero y sin dolor.", "face pull con banda elástica")],
   ],
   lumbar: [
@@ -608,7 +652,8 @@ function personalEx(pz, dayKey, v, i, e, used) {
 // Series y repeticiones con los ajustes (series ±, intensidad moderada)
 function personalDose(pz, dose) {
   let [main, extra] = String(dose).split(" · ");
-  if (pz.sets) main = main.replace(/^(\d+)(?=\s*(?:[×x]\s*\d|series\b))/, (m, n) => String(Math.min(6, Math.max(1, +n + pz.sets))));
+  // Ajuste de series del objetivo o del entrenador: nunca baja de 2 series (si el plan ya trae 1, se queda en 1)
+  if (pz.sets) main = main.replace(/^(\d+)(?=\s*(?:[×x]\s*\d|series\b))/, (m, n) => String(Math.min(6, Math.max(Math.min(2, +n), +n + pz.sets))));
   if (pz.cap && extra) extra = extra.replace(/RPE\s*(\d+)(–\d+)?/g, (m, a, b) => (+a >= 8 || (b && +b.slice(1) >= 8) ? "RPE 6–7" : m)).replace(/\d+(–\d+)?\s*%\s*1RM/g, "carga moderada");
   return [main, extra];
 }
@@ -677,7 +722,8 @@ function pctFor(name, main, extra, phase) {
 //  Semanas 1A–3A usan las rutinas A, B y C. Desde la 4A cada ejercicio se cambia
 //  por otro de su misma familia (mismo patrón de movimiento y mismo material).
 // =====================================================================
-const VX = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [n, c] = l.split("|"); const no5 = n.trim().startsWith("!"); return { n: n.trim().replace(/^!/, ""), c: (c || "").trim(), no5 }; });
+// «!» = no para post parto · «+» = solo como alternativa al cambiar (no entra en la variación semanal del plan)
+const VX = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const [n0, c] = l.split("|"); const extra = n0.trim().startsWith("+"), n = n0.trim().replace(/^\+/, ""); const no5 = n.startsWith("!"); return { n: n.replace(/^!/, ""), c: (c || "").trim(), no5, ...(extra ? { extra } : {}) }; });
 // re: a qué ejercicios se aplica · ctx: gym (pádel, HYROX, musculación) o home (mantente activo, post parto)
 const FAMILIES = [
   { re: /bulgara|zancada (inversa|atras|caminando|alterna|frontal)|zancadas? con saco|step-up(?! lateral)|sentadilla dividida/, ctx: "gym", pool: VX(`
@@ -696,14 +742,30 @@ const FAMILIES = [
     Sentadilla dividida con apoyo|Pies fijos, baja recto apoyándote en una silla.
     Zancada alterna|Alterna piernas con ritmo cómodo.
     !Sentadilla búlgara en el sofá|Pie de atrás en el sofá, baja recto.
-    !Zancada lateral suave|Paso al lado y vuelve, rodilla mirando a la punta del pie.`) },
+    !Zancada lateral suave|Paso al lado y vuelve, rodilla mirando a la punta del pie.
+    +Sentadilla búlgara con barra|Barra en la espalda, tronco firme.
+    +Sentadilla búlgara con pausa|2 s abajo, sube fuerte.
+    +Zancada inversa con barra|Paso atrás largo, rodilla suave al suelo.
+    +Zancada en multipower|Recorrido guiado, controla la bajada.
+    +Split squat con mancuernas|Pies fijos, baja y sube recto.
+    +Zancada caminando con barra|Pasos largos y tronco recto.
+    +Step-up al cajón con barra|Empuja con la pierna de arriba.
+    +Zancada inversa con kettlebell en el pecho|Peso delante, tronco alto.
+    +Sentadilla búlgara con kettlebell a una mano|Peso en la mano contraria: más core.
+    +Zancada frontal con salto pequeño|Solo si ya dominas la zancada.`) },
   { re: /zancada lateral|cossack|step-up lateral/, ctx: "gym", pool: VX(`
     Zancada lateral con mancuerna|Cadera atrás y rodilla alineada con el pie.
     Sentadilla cossack|Baja hacia un lado con la otra pierna estirada.
     Step-up lateral al cajón|Sube de lado al cajón, rodilla estable.
     Zancada lateral con kettlebell en el pecho|Peso delante del pecho, tronco erguido.
     Zancada lateral deslizante|Pie en un deslizador o toalla, vuelve con el aductor.
-    Zancada en diagonal hacia atrás|Paso atrás en diagonal, como en una recuperación de pista.`) },
+    Zancada en diagonal hacia atrás|Paso atrás en diagonal, como en una recuperación de pista.
+    +Zancada lateral con barra|Cadera atrás, rodilla sobre el pie.
+    +Zancada lateral en polea baja|Agarre en el pecho, baja controlado.
+    +Zancada lateral con salto suave|Empuja y vuelve al centro.
+    +Step-up lateral con mancuernas|Sube de lado, baja despacio.
+    +Sentadilla cossack con kettlebell|Peso delante como contrapeso.
+    +Zancada lateral con pausa|2 s abajo, vuelve fuerte.`) },
   { re: /sentadilla (trasera|frontal|goblet|hack|con pausa|zercher)|^sentadilla goblet|prensa/, ctx: "gym", pool: VX(`
     Sentadilla trasera|Barra en la espalda, baja con el tronco firme.
     Sentadilla frontal|Barra delante, codos altos y tronco erguido.
@@ -712,7 +774,17 @@ const FAMILIES = [
     Prensa de piernas|Recorrido completo sin despegar la zona lumbar.
     Sentadilla con pausa|Pausa de 2 s abajo, sube con fuerza.
     Sentadilla a caja con barra|Toca el cajón sin dejarte caer y sube.
-    Sentadilla Zercher|Barra en el pliegue de los codos, tronco muy firme.`) },
+    Sentadilla Zercher|Barra en el pliegue de los codos, tronco muy firme.
+    +Sentadilla en multipower|Recorrido guiado, pies algo adelantados.
+    +Sentadilla con safety bar|Espalda más recta, menos carga al hombro.
+    +Sentadilla goblet con pausa|2 s abajo, tronco alto.
+    +Prensa de piernas a una pierna|Recorrido sin dolor, rodilla alineada.
+    +Sentadilla en péndulo|Máquina, recorrido profundo y controlado.
+    +Sentadilla con kettlebells en rack|Dos pesas delante, core firme.
+    +Sentadilla con barra a cajón alto|Baja hasta tocar y sube fuerte.
+    +Sentadilla con tempo 3-1-1|3 s bajando, 1 s abajo, sube.
+    +Sentadilla belt squat|Carga en la cadera, la espalda descansa.
+    +Sentadilla frontal con mancuernas|Mancuernas en los hombros, codos altos.`) },
   { re: /sentadilla (goblet|a una silla|a caja|a una caja|al aire|con salto|sumo|con pausa)/, ctx: "home", pool: VX(`
     Sentadilla goblet|Peso delante del pecho, baja hasta donde controles.
     Sentadilla a una silla|Roza la silla y sube sin dejarte caer.
@@ -724,7 +796,11 @@ const FAMILIES = [
     Peso muerto a una pierna|Cadera atrás, espalda recta y pierna de atrás estirada.
     Peso muerto a una pierna con kettlebell|Peso en la mano contraria a la pierna de apoyo.
     Peso muerto rumano con apoyo (kickstand)|Pie de atrás de puntillas para equilibrar.
-    Peso muerto a una pierna con apoyo en la pared|Una mano en la pared para centrarte en el isquio.`) },
+    Peso muerto a una pierna con apoyo en la pared|Una mano en la pared para centrarte en el isquio.
+    +Peso muerto a una pierna con mancuerna|Cadera cuadrada, espalda neutra.
+    +Peso muerto a una pierna en polea baja|Agarre a una mano, controla el equilibrio.
+    +Peso muerto a una pierna con barra|Más carga, solo si dominas el equilibrio.
+    +Peso muerto a una pierna con banda|Ligero, para técnica y equilibrio.`) },
   { re: /peso muerto|buenos dias|pull-through/, ctx: "gym", pool: VX(`
     Peso muerto rumano|Cadera atrás, barra pegada a las piernas.
     Peso muerto convencional|Empuja el suelo, espalda neutra.
@@ -733,7 +809,15 @@ const FAMILIES = [
     Peso muerto sumo|Pies abiertos, rodillas hacia fuera.
     Peso muerto rumano con mancuernas|Mancuernas pegadas a las piernas.
     Buenos días con barra|Rodillas un poco dobladas, cadera atrás.
-    Pull-through en polea|De espaldas a la polea, extiende la cadera con el glúteo.`) },
+    Pull-through en polea|De espaldas a la polea, extiende la cadera con el glúteo.
+    +Peso muerto rumano con barra hexagonal|Cadera atrás, barra pegada.
+    +Peso muerto rumano con kettlebells|Dos pesas, espalda neutra.
+    +Peso muerto con déficit|Sobre un disco: más recorrido.
+    +Peso muerto rumano en multipower|Recorrido guiado y controlado.
+    +Hiperextensión inclinada (45°)|Cadera como bisagra, glúteo arriba.
+    +Buenos días con mancuerna en el pecho|Ligero, cadera atrás.
+    +Peso muerto rack pull|Desde rodillas: carga alta sin recorrido largo.
+    +Peso muerto rumano con pausa|1 s abajo sin perder la espalda.`) },
   { re: /peso muerto|buenos dias/, ctx: "home", pool: VX(`
     Peso muerto rumano con mancuernas|Cadera atrás y espalda recta.
     Buenos días con banda|Banda bajo los pies y por detrás del cuello.
@@ -748,7 +832,15 @@ const FAMILIES = [
     Puente de glúteo con barra|Desde el suelo, empuja con los talones.
     Hip thrust en máquina|Recorrido completo y controlado.
     Patada de glúteo en polea|Tobillera en la polea, lleva la pierna atrás sin arquear.
-    Frog pump con mancuerna|Plantas de los pies juntas, rodillas fuera.`) },
+    Frog pump con mancuerna|Plantas de los pies juntas, rodillas fuera.
+    +Hip thrust con banda en rodillas|Empuja las rodillas hacia fuera.
+    +Hip thrust con mancuerna|Mancuerna en la cadera.
+    +Puente de glúteo a una pierna con peso|Cadera nivelada.
+    +Hip thrust con pies elevados|Más recorrido para el glúteo.
+    +Hiperextensión para glúteo|Espalda redonda arriba, aprieta glúteo.
+    +Kickback de glúteo en máquina|Sin arquear la espalda.
+    +Hip thrust en multipower|Recorrido guiado.
+    +Puente de glúteo con kettlebell|Pausa arriba 1 s.`) },
   { re: /hip thrust|puente de gluteo(?! con exhalacion)/, ctx: "home", pool: VX(`
     Puente de glúteo|Aprieta glúteo arriba 1 s.
     Puente de glúteo a una pierna|Cadera nivelada.
@@ -762,20 +854,38 @@ const FAMILIES = [
     Curl femoral a una pierna|Una pierna, controla la bajada.
     Curl nórdico asistido|Baja lo más lento que puedas, ayúdate con las manos.
     Curl femoral con fitball|Talones en la pelota, cadera arriba.
-    Deslizamiento de isquios con toalla|Talones sobre toallas, desliza y recoge.`) },
+    Deslizamiento de isquios con toalla|Talones sobre toallas, desliza y recoge.
+    +Curl femoral de pie en máquina|Una pierna, sube y baja lento.
+    +Curl nórdico con banda|La banda te ayuda a bajar lento.
+    +Curl femoral con banda tumbado|Ligero, controla la bajada.
+    +Puente de isquios con talones en banco|Cadera arriba, empuja con talones.
+    +Curl femoral excéntrico|Sube con dos, baja con una pierna en 3 s.
+    +Peso muerto con piernas rectas ligero|Siente el estiramiento detrás.`) },
   { re: /extension de cuadriceps/, ctx: "gym", pool: VX(`
     Extensión de cuádriceps|Pausa de 1 s arriba.
     Extensión de cuádriceps a una pierna|Una pierna, bajada lenta.
     Extensión de cuádriceps con pausa|2 s arriba apretando.
     Sentadilla sissy asistida|Agarrado a un soporte, rodillas adelante y tronco recto.
-    Sentadilla española con banda|Banda detrás de las rodillas, tronco vertical.`) },
+    Sentadilla española con banda|Banda detrás de las rodillas, tronco vertical.
+    +Extensión de cuádriceps con banda|Sentado, estira la rodilla del todo.
+    +Sentadilla sissy|Rodillas adelante, tronco recto.
+    +Extensión de cuádriceps excéntrica|Sube con dos, baja con una en 3 s.
+    +Step-down lateral|Baja despacio desde el escalón.
+    +Prensa con pies bajos|Más trabajo de cuádriceps.
+    +Sentadilla en pared con balón|Isometría o recorrido corto.`) },
   { re: /gemelo|elevacion de talones/, ctx: "gym", pool: VX(`
     Elevación de gemelos de pie|Sube alto y baja lento.
     Gemelo sentado|Rodillas a 90°, pausa arriba.
     Elevación de gemelos a una pierna|Una pierna, recorrido completo.
     Gemelo en prensa|Solo los tobillos se mueven.
     Gemelo en escalón con pausa|Talón por debajo del escalón, pausa abajo.
-    Elevación de talones con salto suave|Rebotes cortos y elásticos.`) },
+    Elevación de talones con salto suave|Rebotes cortos y elásticos.
+    +Gemelo en multipower|Pausa arriba y abajo.
+    +Gemelo con mancuerna a una pierna en escalón|Recorrido completo.
+    +Gemelo en máquina de pie|Lento y sin rebote.
+    +Gemelo tipo burro|Tronco inclinado, estira bien.
+    +Elevación de tibial (punta arriba)|Talones en el suelo, sube las puntas.
+    +Saltos de comba suaves|Contacto corto, tobillos firmes.`) },
   { re: /elevacion de talones|gemelo/, ctx: "home", pool: VX(`
     Elevación de talones|Sube alto y baja lento.
     Elevación de talones a una pierna|Apóyate en la pared.
@@ -786,7 +896,13 @@ const FAMILIES = [
     Paso lateral con banda|Banda en las rodillas, pasos cortos.
     Monster walk con banda|Pasos en diagonal, rodillas hacia fuera.
     Abducción en polea|Tobillera, lleva la pierna al lado.
-    Abducción sentado con banda|Banda en las rodillas, abre y aguanta.`) },
+    Abducción sentado con banda|Banda en las rodillas, abre y aguanta.
+    +Abducción tumbado de lado con tobillera|Pierna recta, sube lento.
+    +Abducción de pie en máquina|Tronco recto, sin balancear.
+    +Almeja con banda|Rodillas dobladas, abre sin girar la cadera.
+    +Paso lateral en sentadilla con banda|Bajo y con tensión en la banda.
+    +Plancha lateral con abducción|Sube la pierna de arriba.
+    +Hip airplane (avión de cadera)|Equilibrio a una pierna y gira la cadera.`) },
   { re: /abduccion|paso lateral con banda|almeja|elevacion lateral de pierna|monster walk/, ctx: "home", pool: VX(`
     Paso lateral con banda|Banda en las rodillas, pasos cortos.
     Almeja (clamshell)|Tumbado de lado, abre la rodilla sin girar la cadera.
@@ -815,28 +931,53 @@ const FAMILIES = [
     Y-T-W tumbado boca abajo|Dibuja las letras con los brazos, pulgares arriba.
     Rotación externa a 90° con banda|Brazo en cruz y codo a 90°, gira hacia arriba.
     Pull-apart con banda|Separa la banda a la altura del pecho.
-    Rotación externa tumbado de lado|Mancuerna ligera, codo pegado.`) },
+    Rotación externa tumbado de lado|Mancuerna ligera, codo pegado.
+    +Rotación externa en polea|Codo pegado, lento.
+    +Rotación externa con mancuerna tumbado|Peso ligero, sin dolor.
+    +W con banda|Codos abajo, aprieta escápulas.
+    +Remo con rotación externa|Remo y gira los antebrazos arriba.
+    +Retracción escapular en polea|Solo junta escápulas, brazos rectos.
+    +Elevación en Y en banco inclinado|Peso muy ligero, pulgares arriba.`) },
   { re: /muneca|pronacion|supinacion|antebrazo/, ctx: "any", pool: VX(`
     Extensión excéntrica de muñeca|Sube con ayuda y baja lento en 4 s.
     Pronación y supinación con mancuerna|Agarra por un extremo y gira despacio.
     Flexión de muñeca con mancuerna|Antebrazo apoyado, sube y baja.
     Desviación radial con martillo o mancuerna|Sube la punta hacia el techo.
-    Apretar pelota de pádel|Aprieta 5 s y suelta, para el agarre.`) },
+    Apretar pelota de pádel|Aprieta 5 s y suelta, para el agarre.
+    +Rodillo de muñeca|Enrolla y desenrolla despacio.
+    +Pinza con disco|Sujeta un disco con los dedos.
+    +Flexión de muñeca con barra|Antebrazos apoyados.
+    +Extensión de muñeca con banda|Lento, sin dolor.
+    +Giro de muñeca con pala|Pronación y supinación con la pala.
+    +Colgarse de una barra|Agarre fuerte 20–30 s.`) },
   { re: /sentadilla espanola|isometria de cuadriceps|step-down/, ctx: "any", pool: VX(`
     Sentadilla española con banda|Banda detrás de las rodillas, tronco vertical.
     Isometría de cuádriceps en pared|Espalda en la pared, rodillas a 60°.
     Step-down excéntrico|Desde un escalón, baja el talón al suelo en 3 s.
-    Extensión de cuádriceps isométrica|Aguanta arriba 20–30 s.`) },
+    Extensión de cuádriceps isométrica|Aguanta arriba 20–30 s.
+    +Sentadilla isométrica en pared|Rodillas a 90°, sin dolor.
+    +Step-down frontal|Baja muy despacio desde el escalón.
+    +Prensa a una pierna con recorrido corto|Sin dolor, controla la bajada.
+    +Extensión de cuádriceps isométrica a una pierna|Empuja 30–45 s.`) },
   { re: /copenhague|aductor/, ctx: "any", noProg: [5], pool: VX(`
     Copenhague en banco (rodilla apoyada)|Cadera alta, cuerpo en línea.
     Isometría de aductores con balón|Balón entre las rodillas, aprieta 5 s.
     Copenhague corto con pausa|Rodilla apoyada, aguanta 10–15 s.
-    Aducción en polea|Tobillera, lleva la pierna hacia dentro.`) },
+    Aducción en polea|Tobillera, lleva la pierna hacia dentro.
+    +Copenhague con pierna recta|Más difícil, solo si no duele.
+    +Aducción en máquina|Lento y controlado.
+    +Aducción con banda de pie|Pierna recta, cruza por delante.
+    +Sentadilla sumo con pausa|Rodillas fuera, aductores trabajando.
+    +Plancha lateral con pierna de arriba en banco|Variante de Copenhague más suave.`) },
   { re: /fondos en paralelas|fondos asistidos/, ctx: "gym", pool: VX(`
     Fondos en paralelas|Tronco algo inclinado, baja a 90°.
     Fondos asistidos|Con banda o máquina, recorrido completo.
     Flexiones con pies elevados|Pies en un banco, cuerpo recto.
-    Press banca agarre cerrado|Manos al ancho de hombros, codos pegados.`) },
+    Press banca agarre cerrado|Manos al ancho de hombros, codos pegados.
+    +Fondos en máquina|Recorrido controlado.
+    +Press banca agarre cerrado con mancuernas|Codos pegados.
+    +Flexiones diamante|Manos juntas, codos atrás.
+    +Fondos con pies en banco|Peso corporal, sin dolor de hombro.`) },
   { re: /press (banca|plano|inclinado|de pecho)|floor press|flexiones lastradas|press en maquina de pecho/, ctx: "gym", pool: VX(`
     Press banca|Escápulas juntas, barra al pecho controlada.
     Press plano con mancuernas|Baja hasta el pecho, sube juntándolas.
@@ -845,7 +986,17 @@ const FAMILIES = [
     Floor press con mancuernas|Tumbado en el suelo, codos tocan suave.
     Press de pecho en máquina|Recorrido completo, sin bloquear.
     Flexiones lastradas|Disco en la espalda, cuerpo en bloque.
-    Press inclinado a una mano|Una mancuerna, el core no deja girar.`) },
+    Press inclinado a una mano|Una mancuerna, el core no deja girar.
+    +Press banca con pausa|1 s en el pecho.
+    +Press banca en multipower|Recorrido guiado.
+    +Press inclinado en máquina|Respaldo inclinado, empuja recto.
+    +Press con mancuernas agarre neutro|Palmas enfrentadas, más amable con el hombro.
+    +Press declinado con mancuernas|Ligera declinación.
+    +Press en suelo con barra|Codos tocan el suelo, para y empuja.
+    +Press de pecho en polea de pie|Un paso adelante, empuja al frente.
+    +Press a una mano con mancuerna|Core firme, no gires.
+    +Flexiones con banda|La banda añade resistencia arriba.
+    +Press Svend (disco apretado)|Aprieta el disco y empuja al frente.`) },
   { re: /flexiones|press de pecho|press .*encimera/, ctx: "home", pool: VX(`
     Flexiones inclinadas|Manos en una mesa o banco, cuerpo recto.
     Flexiones (en suelo o de rodillas)|Pecho al suelo, codos a 45°.
@@ -859,7 +1010,12 @@ const FAMILIES = [
     Pec deck|Pausa de 1 s con los brazos juntos.
     Aperturas con mancuernas|Baja abriendo hasta notar el pecho estirado.
     Aperturas inclinadas con mancuernas|Banco a 30°.
-    Cruce de poleas de abajo arriba|Poleas bajas, sube hacia la barbilla.`) },
+    Cruce de poleas de abajo arriba|Poleas bajas, sube hacia la barbilla.
+    +Aperturas en máquina a una mano|Lento y con pausa al cerrar.
+    +Aperturas en suelo con mancuernas|Los codos paran en el suelo.
+    +Cruce de poleas de arriba abajo|Cierra delante de la cadera.
+    +Aperturas con banda|Ligero, con pausa.
+    +Squeeze press con mancuernas|Aprieta las mancuernas entre sí.`) },
   { re: /press (militar|arnold|de hombro|landmine)/, ctx: "gym", pool: VX(`
     Press militar de pie|Glúteo apretado, barra por encima de la cabeza.
     Press militar con mancuernas|Sentado o de pie, sin arquear la espalda.
@@ -867,7 +1023,14 @@ const FAMILIES = [
     Press de hombro en máquina|Recorrido completo y controlado.
     Press landmine a una mano|Barra en ángulo, empuja hacia arriba y adelante.
     Press de hombro a una mano|De pie, el core no deja inclinarse.
-    Press Z sentado en el suelo|Sin respaldo: tronco firme.`) },
+    Press Z sentado en el suelo|Sin respaldo: tronco firme.
+    +Press militar en multipower|Recorrido guiado.
+    +Press de hombro con kettlebell|Muñeca recta, codo delante.
+    +Press de hombro sentado con mancuernas|Respaldo recto.
+    +Press de hombro en polea|Empuje arriba controlado.
+    +Press Arnold sentado|Gira mientras subes.
+    +Press de hombro con agarre neutro|Palmas enfrentadas: más cómodo.
+    +Push press ligero|Ayúdate de las piernas.`) },
   { re: /press de hombro/, ctx: "home", pool: VX(`
     Press de hombro con mancuernas|Sin arquear la espalda.
     Press de hombro sentada|Espalda apoyada.
@@ -879,13 +1042,24 @@ const FAMILIES = [
     Elevaciones laterales con pausa|1 s arriba.
     Elevación lateral inclinada|Agarrado a un soporte, cuerpo inclinado.
     Elevación lateral en máquina|Codos guían el movimiento.
-    Elevaciones laterales con banda|Banda bajo el pie.`) },
+    Elevaciones laterales con banda|Banda bajo el pie.
+    +Elevaciones laterales sentado|Sin impulso.
+    +Elevación lateral a una mano en polea|Cruza el cable por delante.
+    +Elevación lateral con kettlebell|Lento, codo algo doblado.
+    +Elevación frontal con disco|Hasta la altura de los hombros.
+    +Elevación lateral tumbado de lado|Ligero, sube hasta la horizontal.
+    +Elevación en Y con mancuernas|Pulgares arriba, peso ligero.`) },
   { re: /pajaros|reverse pec deck/, ctx: "gym", pool: VX(`
     Pájaros con mancuernas|Inclinado, abre los brazos con los codos suaves.
     Pájaros en polea|Cruza los cables y abre.
     Reverse pec deck|Pausa con los brazos abiertos.
     Face pull|Codos altos, tira hacia la cara.
-    Y en banco inclinado|Boca abajo, sube los brazos en Y.`) },
+    Y en banco inclinado|Boca abajo, sube los brazos en Y.
+    +Pájaros sentado inclinado|Pecho sobre las rodillas.
+    +Pájaros a una mano en polea|Cruza el cable.
+    +Pájaros con banda|Brazos rectos, aprieta escápulas.
+    +Pájaros en banco inclinado boca abajo|Pecho apoyado.
+    +Remo alto con cuerda|Codos altos y abiertos.`) },
   { re: /dominadas|jalon/, ctx: "gym", pool: VX(`
     Dominadas o jalón al pecho|Pecho arriba, lleva los codos a los bolsillos.
     Jalón agarre estrecho|Agarre en V, baja al pecho.
@@ -893,7 +1067,14 @@ const FAMILIES = [
     Dominadas asistidas|Con banda o máquina, recorrido completo.
     Jalón a una mano|Un brazo, gira un poco el tronco al final.
     Dominadas supinas o jalón supino|Palmas hacia ti, bíceps y dorsal.
-    Jalón con brazos rectos en polea|Brazos estirados, baja con el dorsal.`) },
+    Jalón con brazos rectos en polea|Brazos estirados, baja con el dorsal.
+    +Jalón en máquina convergente|Codos hacia las costillas.
+    +Dominadas con goma|La goma te ayuda.
+    +Dominadas negativas|Sube saltando, baja en 3–5 s.
+    +Jalón tras nuca ligero|Solo sin molestia de hombro.
+    +Jalón de rodillas en polea a una mano|Gira un poco al bajar.
+    +Dominadas australianas (remo invertido)|Cuerpo recto bajo la barra.
+    +Jalón agarre ancho|Pecho arriba.`) },
   { re: /jalon|pull-apart/, ctx: "home", pool: VX(`
     Jalón con banda|Banda alta, lleva los codos abajo.
     Jalón con banda de rodillas|De rodillas, tira hacia el pecho.
@@ -907,7 +1088,16 @@ const FAMILIES = [
     Remo invertido|Cuerpo recto bajo la barra, pecho a la barra.
     Remo Pendlay|Desde el suelo cada repetición, explosivo.
     Remo en polea a una mano|Gira un poco al final.
-    Remo Meadows|Barra en esquina, tirón a una mano.`) },
+    Remo Meadows|Barra en esquina, tirón a una mano.
+    +Remo con mancuerna en banco inclinado|Pecho apoyado.
+    +Remo en T|Espalda neutra, tira hacia el abdomen.
+    +Remo sentado agarre ancho|Codos abiertos.
+    +Remo en polea alta a la cara|Tira hacia los ojos.
+    +Remo con kettlebell|Una mano, sin girar.
+    +Remo gorila con kettlebells|Alterna brazos, espalda firme.
+    +Remo en TRX|Cuerpo recto, tira con la espalda.
+    +Remo Yates|Barra al ombligo, tronco algo erguido.
+    +Remo Seal (tumbado en banco)|Sin ayudarte de la espalda baja.`) },
   { re: /remo (con banda|con mancuerna|invertido en mesa)/, ctx: "home", pool: VX(`
     Remo con banda elástica|Junta las escápulas al final.
     Remo con mancuerna apoyada|Una mano en una silla, codo a la cadera.
@@ -917,7 +1107,11 @@ const FAMILIES = [
   { re: /pullover/, ctx: "gym", pool: VX(`
     Pullover en polea|Brazos casi rectos, baja con el dorsal.
     Pullover con mancuerna|Tumbado en el banco, estira y vuelve.
-    Pullover con banda|Banda alta, brazos rectos.`) },
+    Pullover con banda|Banda alta, brazos rectos.
+    +Pullover en máquina|Recorrido completo.
+    +Jalón con brazos rectos con cuerda|Codos casi rectos.
+    +Pullover con kettlebell|Ligero, controla la bajada.
+    +Pullover a una mano en polea|Lento.`) },
   { re: /^curl (con|martillo|inclinado|predicador|concentrado|en polea|de biceps|arana)/, ctx: "gym", pool: VX(`
     Curl con barra|Codos pegados, sin balancear.
     Curl con barra Z|Agarre cómodo para las muñecas.
@@ -926,7 +1120,14 @@ const FAMILIES = [
     Curl predicador|Brazos apoyados, baja del todo.
     Curl concentrado|Codo en el muslo, pausa arriba.
     Curl en polea|Tensión constante.
-    Curl araña|Pecho apoyado en el banco inclinado.`) },
+    Curl araña|Pecho apoyado en el banco inclinado.
+    +Curl martillo en polea con cuerda|Codos quietos.
+    +Curl Bayesian en polea|Brazo detrás del cuerpo.
+    +Curl con kettlebell|Agarre en el asa.
+    +Curl 21|7 abajo, 7 arriba, 7 completos.
+    +Curl Zottman|Sube supino, baja prono.
+    +Curl inverso con barra Z|Antebrazo y braquial.
+    +Curl con banda|Tensión constante.`) },
   { re: /^curl (de biceps|martillo|con banda)/, ctx: "home", pool: VX(`
     Curl de bíceps|Codos pegados al cuerpo.
     Curl martillo|Palmas enfrentadas.
@@ -939,53 +1140,95 @@ const FAMILIES = [
     Press francés|Barra Z a la frente, codos quietos.
     Patada de tríceps|Inclinado, estira el brazo atrás.
     Fondos entre bancos|Hombros abajo, baja a 90°.
-    Extensión de tríceps con banda|Banda alta, estira hacia abajo.`) },
+    Extensión de tríceps con banda|Banda alta, estira hacia abajo.
+    +Extensión de tríceps a una mano en polea|Codo quieto.
+    +Press JM|Entre press cerrado y press francés.
+    +Extensión de tríceps tumbado con mancuernas|Codos al techo.
+    +Extensión de tríceps sobre la cabeza en polea|Codos cerca de la cabeza.
+    +Patada de tríceps en polea|Brazo pegado.
+    +Flexiones diamante|Codos atrás.`) },
   { re: /encogimientos/, ctx: "gym", pool: VX(`
     Encogimientos con mancuernas|Sube los hombros a las orejas, pausa.
     Encogimientos con barra|Sin girar los hombros.
-    Farmer's carry pesado|Camina erguido 30–40 m.`) },
+    Farmer's carry pesado|Camina erguido 30–40 m.
+    +Encogimientos en multipower|Sube recto y pausa.
+    +Encogimientos en polea|Sin girar los hombros.
+    +Encogimientos con trap bar|Brazos rectos, sube y pausa.`) },
   { re: /^farmer|suitcase|paseo de camarero/, ctx: "gym", noProg: [2], pool: VX(`
     Farmer's carry a una mano|No te inclines hacia el peso.
     Farmer's carry pesado|Pasos cortos, hombros atrás.
     Suitcase carry|Un peso a un lado, tronco recto.
     Paseo de camarero|Kettlebell por encima de la cabeza, brazo firme.
-    Carry en rack con kettlebells|Pesos a la altura del pecho.`) },
+    Carry en rack con kettlebells|Pesos a la altura del pecho.
+    +Carry por encima de la cabeza|Brazo recto, costillas abajo.
+    +Carry con kettlebell boca abajo|Muñeca firme, hombro estable.
+    +Carry con trap bar|Pesado y erguido.
+    +Carry cruzado (una arriba, una abajo)|Core firme.`) },
   { re: /press pallof|pallof press|lenador|arrastre de disco|toques de hombro/, ctx: "any", pool: VX(`
     Press Pallof|Empuja al frente sin dejar que te gire.
     Pallof press con giro|Lleva las manos de lado a lado sin girar la cadera.
     Leñador con banda o polea|Gira desde la cadera, brazos rectos.
     Toques de hombro en plancha|Sin mover la cadera.
     Plancha con arrastre de disco|Arrastra el disco de lado a lado.
-    Pallof press de rodillas|Medio arrodillado, tronco firme.`) },
+    Pallof press de rodillas|Medio arrodillado, tronco firme.
+    +Pallof press con paso lateral|Da pasos sin girar.
+    +Pallof en isométrico|Brazos estirados 20–30 s.
+    +Pallof press en media rodilla|Una rodilla en el suelo.
+    +Pallof press por encima de la cabeza|Sube los brazos sin girar.
+    +Anti-rotación con banda caminando|Camina de lado con tensión.`) },
   { re: /plancha lateral/, ctx: "any", noProg: [5], pool: VX(`
     Plancha lateral|Cuerpo en línea.
     Plancha lateral con elevación de cadera|Sube y baja la cadera controlado.
     Plancha lateral con rodilla al pecho|Lleva la rodilla de arriba al pecho.
-    Plancha lateral con rotación|Mano de arriba bajo el cuerpo y vuelve.`) },
+    Plancha lateral con rotación|Mano de arriba bajo el cuerpo y vuelve.
+    +Plancha lateral con remo en polea|Plancha y tira con el brazo de arriba.
+    +Plancha lateral en fitball|Más inestable.
+    +Plancha lateral con pierna elevada|Abducción en plancha.
+    +Plancha lateral con pies en banco|Más difícil.`) },
   { re: /^plancha( \(|$)|hollow|rueda abdominal/, ctx: "any", noProg: [5], pool: VX(`
     Plancha|Glúteo y abdomen apretados.
     Hollow hold o dead bug|Zona lumbar pegada al suelo.
     Rueda abdominal|Rodillas en el suelo, no arquees.
     Plancha con elevación de brazo|Alterna brazos sin mover la cadera.
-    Plancha con caminata de manos|Baja y sube de codos a manos.`) },
+    Plancha con caminata de manos|Baja y sube de codos a manos.
+    +Plancha en fitball|Codos en el balón.
+    +Rollout con barra|Desde rodillas, sin arquear.
+    +Plancha RKC|Aprieta todo 10–20 s.
+    +Plancha con toques de hombro|Sin girar la cadera.
+    +Body saw en TRX|Adelante y atrás desde los codos.
+    +Hollow rock|Balanceo en posición de barca.`) },
   { re: /dead bug|bird dog|superman/, ctx: "any", noProg: [5], pool: VX(`
     Dead bug|Zona lumbar pegada al suelo.
     Bird dog|Brazo y pierna contrarios, sin mover la cadera.
     Bird dog con pausa|2 s estirado.
     Superman|Brazos y piernas arriba, mirada al suelo.
-    Dead bug con banda|Banda sujeta por encima, más tensión en el abdomen.`) },
+    Dead bug con banda|Banda sujeta por encima, más tensión en el abdomen.
+    +Dead bug con kettlebell|Brazos arriba sujetando la pesa.
+    +Bird dog en banco|Sobre un banco: más equilibrio.
+    +Dead bug en polea|Tensión de la polea por encima.
+    +Bird dog con banda|Banda entre mano y pie.`) },
   { re: /russian twist|crunch bicicleta/, ctx: "any", pool: VX(`
     Russian twist con balón|Gira desde el tronco.
     Crunch bicicleta|Codo hacia la rodilla contraria, lento.
     Giro ruso con pies en el suelo|Más estable, mismo giro.
-    Leñador con banda o polea|Gira desde la cadera.`) },
+    Leñador con banda o polea|Gira desde la cadera.
+    +Giro en polea alta a baja|Gira con la cadera.
+    +Russian twist con disco|Pies apoyados si cuesta.
+    +Rotación con landmine|Gira la cadera, brazos estirados.
+    +Crunch lateral en polea|Inclina sin girar.`) },
   { re: /kettlebell swing|push press|thruster|cargada/, ctx: "gym", pool: VX(`
     Kettlebell swing|Empuje de cadera, brazos relajados.
     Push press con mancuernas|Pequeña flexión de piernas y empuja arriba.
     Cargada colgante con mancuernas|Salto y recibe en los hombros.
     Kettlebell swing a una mano|El core no deja girar.
     Thruster con mancuernas|Sentadilla y empuje en un solo gesto.
-    Push press|Barra: flexión rápida y empuje explosivo.`) },
+    Push press|Barra: flexión rápida y empuje explosivo.
+    +Swing con mancuerna|Cadera atrás, empuja fuerte.
+    +Arranque con mancuerna a una mano|Desde abajo, rápido arriba.
+    +Clean con kettlebell|Recibe la pesa en el pecho.
+    +Wall-less thruster ligero|Sentadilla y empuje arriba.
+    +Salto con trap bar ligero|Explosivo, aterriza suave.
+    +Jump squat con mancuernas ligeras|Salta y aterriza controlado.`) },
   { re: /salto vertical|squat jump|pogo|split jumps|caida desde cajon|salto al cajon|tuck jump/, ctx: "gym", pool: VX(`
     Salto vertical con contramovimiento|Brazos arriba y aterriza suave.
     Squat jump (salto desde sentadilla)|Pausa abajo y salta.
@@ -994,14 +1237,26 @@ const FAMILIES = [
     Caída desde cajón y estabiliza|Aterriza y aguanta 2 s.
     Salto al cajón|Sube de un salto y baja andando.
     Salto vertical a una pierna|Aterriza en la misma pierna y estabiliza.
-    Salto con rodillas al pecho|Rodillas arriba, aterrizaje suave.`) },
+    Salto con rodillas al pecho|Rodillas arriba, aterrizaje suave.
+    +Salto al cajón desde sentado|Sin contramovimiento: arranque puro.
+    +Salto de longitud a pies juntos|Aterriza y aguanta.
+    +Salto en profundidad (drop jump)|Cae y rebota rápido. Solo nivel alto.
+    +Salto vertical con banda de asistencia|Más rápido.
+    +Saltos a la valla|Rodillas arriba, contacto corto.
+    +Salto con pausa en sentadilla|Para 2 s abajo y salta.
+    +Saltos de comba dobles|Muñecas rápidas.`) },
   { re: /skater|salto lateral a una pierna|saltos laterales/, ctx: "gym", pool: VX(`
     Skater jumps (salto lateral)|Salta de lado y frena en una pierna.
     Salto lateral a una pierna y estabiliza|Aguanta 2 s al caer.
     Saltos laterales sobre valla|Pies juntos, rápido.
     Salto lateral al cajón|Sube de lado, baja andando.
     Saltos laterales a dos pies sobre línea|Rápidos y cortos.
-    Salto lateral con rebote|Salta, frena y vuelve sin pausa.`) },
+    Salto lateral con rebote|Salta, frena y vuelve sin pausa.
+    +Skater con pausa|Aguanta 2 s al caer.
+    +Salto lateral a cajón bajo|Sube de lado y estabiliza.
+    +Bounds laterales|Saltos largos de un pie al otro.
+    +Saltos laterales en zigzag|Rápidos y cortos.
+    +Salto lateral con giro de 90°|Cae estable.`) },
   { re: /lanzamiento|slam|scoop/, ctx: "gym", pool: VX(`
     Rotación explosiva con landmine|Gira la cadera como en el drive o el revés.
     Leñador de arriba abajo en polea|Explosivo, de arriba a la cadera contraria.
@@ -1020,7 +1275,13 @@ const FAMILIES = [
     Salto lateral y sprint|Salto lateral, frena y sprint.
     Desplazamiento lateral + sprint|Dos pasos laterales y sprint.
     Salida en caída|Déjate caer adelante y arranca.
-    Sprint 5-10-5|5 m, cambio, 10 m, cambio, 5 m.`) },
+    Sprint 5-10-5|5 m, cambio, 10 m, cambio, 5 m.
+    +Sprint 5 m desde sentado|Levántate y sal.
+    +Sprint con cambio de dirección 90°|Frena bajo y sal.
+    +Sprint tras recibir una bola|Reacciona y sal.
+    +Sprint con trineo ligero|Empuje corto y explosivo.
+    +Sprint en cuesta corta|5–10 m, recupera andando.
+    +Sprint de espaldas 5 m|Pasos cortos y rápidos.`) },
   { re: /escalera|split-step \+|split step \+|desplazamiento|pasos cruzados|salida a (bola|pared)|test t|estrella de|atrapar pelota|red-fondo|juego de espejo|hexagono|cuatro esquinas|carioca|reaccion a colores|padel de sombra|caza de pelota|paso cruzado/, ctx: "gym", pool: VX(`
     Escalera de coordinación|Pies rápidos, mirada al frente.
     Split-step + reacción a señal|Split-step y sal hacia donde te indiquen.
@@ -1041,7 +1302,15 @@ const FAMILIES = [
     Pádel de sombra|Golpes sin bola con desplazamiento real.
     Malabares con dos bolas|Coordinación ojo-mano: dos bolas en el aire.
     Botes alternos con la pala|Alterna cara y canto de la pala sin que caiga.
-    Escalera + recepción de bola|Haz la escalera y atrapa la bola que te lanzan.`) },
+    Escalera + recepción de bola|Haz la escalera y atrapa la bola que te lanzan.
+    +Desplazamiento lateral con globo|Mantén el globo en el aire.
+    +Lucha de pies (tag de pies)|Toca los pies del compañero.
+    +Saltos en cuadrado (números)|Salta al número que te digan.
+    +Volea en sombra con desplazamiento|Gesto de volea y vuelve al centro.
+    +Bandeja en sombra y retroceso|Pasos cruzados atrás y bandeja.
+    +Agarrar la pelota de reacción|Bota irregular: atrápala.
+    +Shuffle con cambio a la señal|Cambia de dirección al oír la señal.
+    +Desplazamientos con conos de colores|Ve al color que te digan.`) },
   { re: /movilidad de cadera|gato-camello|perro boca abajo|postura del nino|mejor estiramiento|rotacion toracica|apertura (de pecho|toracica)|estiramiento de (flexor|isquios|pecho)|paloma|mariposa|torsion tumbado|saludo al sol/, ctx: "home", noProg: [], pool: VX(`
     Gato-camello|Columna de arriba abajo, respirando.
     Perro boca abajo|Talones hacia el suelo, espalda larga.
@@ -1065,7 +1334,8 @@ const FAMILIES = [
     Marcha con elevación de rodillas|Brazos coordinados.`) },
 ];
 const FAM_NAMES = new Map(); // nombre → pista y vídeo para ejercicios nuevos
-FAMILIES.forEach((f) => f.pool.forEach((x) => FAM_NAMES.set(plain(x.n), x)));
+FAMILIES.forEach((f) => { f.more = f.pool.filter((x) => x.extra); f.pool = f.pool.filter((x) => !x.extra); });
+FAMILIES.forEach((f) => [...f.pool, ...f.more].forEach((x) => FAM_NAMES.set(plain(x.n), x)));
 function famOf(name, prog) {
   const n = plain(name), ctx = [3, 5].includes(prog) ? "home" : "gym";
   if (prog === 2 && /skierg|remo ergometro|wall ball|sled|burpee|^carrera|zancadas con saco|farmer|bici de aire|progresivos/.test(n)) return null; // estaciones HYROX: siempre igual
@@ -1256,8 +1526,8 @@ const ACTIV = [
 ];
 function activHTML(pz, w) {
   const a = ACTIV[(w * 2) % ACTIV.length], b = ACTIV[(w * 2 + 1) % ACTIV.length], used = new Set();
-  const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }, i) => exFin(orig,
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>${sideTag(e[0], [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3])}${swapCell(orig, ms)}</div>`)).join("");
+  const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms, dd }, i) => exFin(orig,
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${dd ? esc(dd) : `2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>`}${sideTag(e[0], dd || [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3], e[0])}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">Activación explosiva · antes de la fuerza</div>${rows}` : "";
 }
 // Pádel: ¿juega ese día? (lo que marcó en su semana; si no, los días de pádel de su ficha)
@@ -1272,7 +1542,8 @@ let curWho = null, curOther = false;
 // Cambio elegido por el atleta en una fila de isometría o activación
 function swapRow(e, tag) {
   const ms = mySwapOf(curWho, e[0]);
-  return ms ? { e: [ms.n, ms.c || "", e[2], ms.v || ms.n], tag: `Cambiado por ${curOther ? "ti" : "tu entrenador"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
+  if (ms && !ms.n) return { e, tag: ms.d && !curOther ? [tag, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : tag, orig: e[0], ms: !!ms.d, dd: ms.d || "" };   // solo series
+  return ms ? { dd: ms.d || "", e: [ms.n, ms.c || "", e[2], ms.v || ms.n], tag: `Cambiado por ${curOther ? "ti" : "tu entrenador"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
 }
 const swapCell = (orig, ms) => (curWho && me.is_admin && curOther ? coachTools(orig, ms) : "");
 // Quitar un ejercicio o dejarle una nota (solo el entrenador, para cada atleta). Se guarda junto a los cambios de ejercicio.
@@ -1283,6 +1554,7 @@ function coachTools(orig, ms, noSwap) {
   return `<div class="ex-tools">${gone || noSwap ? "" : swapBtn(orig, ms)}${gone ? "" : `<button type="button" class="vid-edit" data-exnote="${esc(orig)}" aria-label="Nota para este ejercicio">📝 ${note ? "Editar nota" : "Nota"}</button>`}<button type="button" class="vid-edit" data-exdel="${esc(orig)}" aria-label="${gone ? "Volver a poner este ejercicio" : "Quitar este ejercicio"}">${gone ? "↺ Volver a ponerlo" : "🗑 Quitar"}</button></div>`;
 }
 function exFin(orig, html) {
+  if (HIDE_EX(orig)) return "";
   const gone = exGone(orig), coach = me.is_admin && curOther;
   if (gone && !coach) return "";
   const note = exNoteOf(orig);
@@ -1298,8 +1570,8 @@ function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const list = [pick(set.low, 0), second];
   const dose = prep ? (phase === 3 ? "2 × 30 s" : "2–3 × 30–45 s") : (ISO_DOSE[phase] || ISO_DOSE[0])[prog === 5 ? 1 : 0];
   const used = new Set();
-  const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms }) => exFin(orig,
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dose)}${sideTag(e[0], dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico")}${swapCell(orig, ms)}</div>`)).join("");
+  const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms, dd }) => exFin(orig,
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dd || dose)}${sideTag(e[0], dd || dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico", e[0] + " isométrico")}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">${prep ? "Isometría de preparación · sin llegar al fallo, 1–2 min y empiezas" : "Isometría · al final de la sesión"}</div>${rows}` : "";
 }
 function i18nToday() { const d = new Date(); return "Hoy es " + DOW[todayDow()].toLowerCase() + ", " + d.getDate() + " de " + ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][d.getMonth()]; }
@@ -1323,7 +1595,14 @@ function runDays(n, who0, mainP, mainProg) {
 }
 // "Mi plan" con pestañas: plan principal y carrera extra
 const addonTried = new Set();
+// Tus ejercicios personalizados (biblioteca del entrenador): salen en «Cambiar» para cualquier atleta
+let CUSTOM_EX = [], cxState = 0;
+function loadCustomEx() {
+  if (cxState || !me?.is_admin) return; cxState = 1;
+  q(sb.from("custom_ex").select("name,cue,video").order("name").limit(500)).then((r) => { CUSTOM_EX = (r || []).map((x) => ({ n: x.name, c: x.cue || "", v: x.video || "" })); cxState = 2; }).catch(() => { cxState = 2; });
+}
 function loadVids() {
+  loadCustomEx();
   if (vidsState) return; vidsState = 1;
   q(sb.from("video_links").select("q,url").limit(2000))
     .then((r) => { (r || []).forEach((x) => (VIDS[x.q] = x.url)); vidsState = 2; if (Object.keys(VIDS).length && tab === "plan") renderPlan(); })
@@ -1360,7 +1639,8 @@ function renderPlanCore() {
     return;
   }
   if (!P) { $("#app").innerHTML = lockedCard(); return; }
-  const D = other ? viewDone : done, sch = other ? (who.schedule || null) : undefined;
+  const D0 = other ? viewDone : done, sch = other ? (who.schedule || null) : undefined;
+  let D = D0;
   const k0 = other ? who.id + "|" + planProg : "me";
   if (k0 !== viewKey && !addonRender) { viewKey = k0; week = autoWeek(who, D); selDow = todayDow(); }
   const dowOf = (d) => dowOfS(d, sch);
@@ -1370,10 +1650,27 @@ function renderPlanCore() {
   week = Math.min(8, Math.max(1, +week || 1));
   const p = phaseOf(week);
   const WS = P.warmSecs || ["1 · Foam roller", "2 · Movilidad de tobillo (dorsiflexión)", (P.ankle?.length ? 3 : 2) + " · Movilidad y activación"];
-  const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2])}</div>`;
-  const curW = autoWeek(who, D), whoW = { ...who, week_plan: effWP(who, week === curW) };
+  const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2], w[0])}</div>`;
+  const curW = autoWeek(who, D0), nextW = (curW % 8) + 1, prevW = curW === 1 ? 8 : curW - 1;
+  wkOff = !(me.is_admin && other) ? 0 : week === nextW && nextW !== curW ? 1 : week === prevW && prevW !== curW ? -1 : 0;   // el atleta solo ve su semana   // el panel «Tu semana» sigue a la semana del plan que miras
+  if (wkOff === 1 && nextW < curW) D = Object.fromEntries(Object.entries(D0).filter(([k]) => !k.startsWith(nextW + "-")));   // la que viene empieza vuelta nueva: sin marcas viejas
+  if (wkOff === -1 && prevW > curW) { D = { ...D0 }; (STALE[who.id] || new Set()).forEach((k) => { if (k.startsWith(prevW + "-")) D[k] = true; }); }   // la pasada era de la vuelta anterior
+  const whoW = { ...who, week_plan: week === curW ? effWP(who, true) : wkOff ? effWP(who, true, wkOff) : effWP(who, false) };
   let SD = sessionsFor(P, whoW, week);
   if (addonOf(who) && !addonRender) SD = SD.concat(runSessions(whoW, week, level, p));
+  // El entrenador eligió qué sesión va cada día (semana normal): se coloca ahí y la que había ese día pasa a su hueco
+  const pick = whoW.week_plan?.cpick || {};
+  if (!(whoW.week_plan?.comp || []).length && Object.keys(pick).length && !addonRender) {
+    SD = SD.map((x) => ({ ...x }));
+    Object.entries(pick).forEach(([d, k0]) => { d = +d; if (k0.startsWith("_")) return;
+      const [k, force] = k0.split("~");   // pádel: «agil~plio» o «agil~agil» fuerza pliometría o agilidad esa semana
+      let i = SD.findIndex((x) => x.key === k);
+      if (i < 0) { const b0 = P.days.find((x) => x.key === k); if (!b0) return; SD.push({ ...b0, title: String(b0.title || "").replace(/^Día \d+\s*·\s*/i, "") }); i = SD.length - 1; }
+      const from = dowOf(SD[i]), j = SD.findIndex((x, n) => n !== i && dowOf(x) === d);
+      if (j >= 0) Object.assign(SD[j], { fixDay: from >= 0 ? from : undefined, when: from >= 0 ? DOW[from] : SD[j].when, picked: from >= 0 });
+      Object.assign(SD[i], { fixDay: d, when: DOW[d], hora: whoW.week_plan?.fis?.[d] || SD[i].hora, picked: true, ...(force ? { force } : {}) });   // movida: sus checks de ejercicio empiezan de cero en el día nuevo
+    });
+  }
   const byDow = SD.map((d) => dowOf(d));
   const planned = byDow.some((x) => x >= 0);
   const todaySess = SD.filter((d, i) => byDow[i] === selDow);
@@ -1390,7 +1687,7 @@ function renderPlanCore() {
   const pz = personalFor(who, planProg);
   const runKey = planProg === 4 && !addonOf(who) ? (SD.slice().sort((x, y) => (dowOf(x) < 0 ? 9 : dowOf(x)) - (dowOf(y) < 0 ? 9 : dowOf(y)))[2]?.key) : null;
   let anyPct = false;
-  const days = visibleDays.map((d) => {
+  const dayCard = (d) => {
     if (planProg === 1 && d.matchSub) {
       const ab = P.days.find((x) => x.key === "agil");
       if (ab && P.dose?.agil) {
@@ -1403,13 +1700,13 @@ function renderPlanCore() {
       const eb = P.days.find((x) => x.key === "explo");
       d = { ...eb, key: d.key, swapKey: "explo", schedKey: d.schedKey, when: d.when, fixDay: d.fixDay, fisDay: d.fisDay, hora: d.hora, toExplo: d.toExplo,
         title: String(eb.title || "").replace(/^Día \d+\s*·\s*/i, ""), doseOv: P.dose.explo[level][p], restOv: P.rest.explo[p], note: eb.note };
-    } else if (planProg === 1 && d.key === "agil") d = week % 2 === 0 ? plioDay(d, week, level, p) : agilDay(d, week);
+    } else if (planProg === 1 && d.key === "agil") d = (d.force ? d.force === "plio" : week % 2 === 0) ? plioDay(d, week, level, p) : agilDay(d, week);
     if (planProg === 2) d = hyroxDay(d, week, level, p, Math.max(0, SD.findIndex((x) => x.key === d.key)));
     if (((planProg === 6 || planProg === 7) && d.key === "agil") || (d.isRun && d.key === "run_agil")) d = runTestDay(d, week, level, d.isRun ? (addonOf(who)?.prog === 7 ? 10 : 5) : planProg === 7 ? 10 : 5);
     const doseParts = String(d.doseOv || P.dose[d.key][level][p]).split("|");
     const doseAt = (i) => personalDose(pz, doseParts[Math.min(i, doseParts.length - 1)]);
     const k = `${week}-${d.key}`; const isDone = !!D[k]; const ldList = [];
-    return `<article class="day"${addonRender && other ? "" : ` data-ck="${esc(`${who.id}|${planProg}|${week}|${d.key}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`} style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
+    return `<article class="day"${addonRender && other ? "" : ` data-ck="${esc(`${who.id}|${planProg}|${week}|${d.key}${d.picked ? "@" + d.fixDay : ""}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`} style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
       <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}${d.hora && dowOf(d) === d.fisDay ? ` · ${esc(d.hora)} h` : who.runHours?.[dowOf(d)] ? ` · ${esc(who.runHours[dowOf(d)])} h` : ""}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
       <button type="button" class="dose dose-btn" data-timer-rest="${esc(d.restOv || P.rest[d.key][p])}" aria-label="Abrir el reloj con este descanso">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}<span class="dose-clock">⏱ Reloj</span></button></div>
       ${d.matchSub ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--ball)"><b>Partido intenso ${d.matchSub}.</b> Hoy no toca explosividad: la cambiamos por agilidad y coordinación suave para que llegues fresco.</div>` : ""}
@@ -1417,20 +1714,24 @@ function renderPlanCore() {
       ${d.matchWarn ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--danger)"><b>Partido intenso ${d.matchWarn}.</b> Haz esta sesión suave: quita 1 serie a cada ejercicio y no llegues al fallo.</div>` : d.moved ? `<div class="banner" style="margin:10px 16px 0">Sesión cambiada de día para que llegues fresco a tu partido intenso.</div>` : ""}
       ${planProg === 1 ? isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key), true) : ""}
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
-      ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }) => { const [main, extra] = doseAt(i);
-        const ms = e1[2] !== "sec" && !d.isRun ? mySwapOf(who, e1[0]) : null;
-        const e = ms ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : t1;
+      ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }, ix, arr) => { let [main, extra] = doseAt(i);
+        const nO = arr.slice(0, ix + 1).filter((x) => plain(x.e[0]) === plain(e1[0])).length, ok = nO > 1 ? `${e1[0]} (${nO}.º)` : e1[0];   // 2.º igual en la sesión: clave aparte
+        const ms = e1[2] !== "sec" ? mySwapOf(who, ok) : null;
+        if (ms?.d) { main = ms.d; extra = ""; }   // series y cantidad que puso el entrenador al cambiarlo
+        const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : ms?.d && !other ? [t1, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(e1[0])) ldList.push([e[0], main]); return exFin(e1[0], `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3])}${!d.isRun && me.is_admin && other ? coachTools(e1[0], !!ms) : ""}</div>`); }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3], e[0])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join("")}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
       ${!addonRender && !d.isRun && !(me.is_admin && !other) ? loadBoxHTML(ldList, who, k, other) : ""}
       <div class="note">${esc(d.note)}</div>
       <div class="done-row">${addonRender ? `<span class="pill">🏃 Sesión de carrera</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
-  }).join("");
-  const wpC = effWP(who, true), compOn = week === curW && !addonRender && (wpC.comp || []).length > 0;
-  const daysOut = compOn ? compWeekHTML(who, other, wpC, week, row) : days;
+  };
+  const days = visibleDays.map(dayCard).join("");
+  const wpC = effWP(who, true, wkOff), compOn = (week === curW || wkOff !== 0) && !addonRender && (wpC.comp || []).length > 0;
+  const progCard = (key0, dow) => { const [key, force] = String(key0).split("~"), b0 = SD.find((x) => x.key === key) || P.days.find((x) => x.key === key); return b0 ? dayCard({ ...b0, fixDay: dow, when: DOW[dow], hora: wpC.fis?.[dow] || b0.hora, matchSub: false, matchWarn: false, moved: false, picked: true, ...(force ? { force } : {}) }) : ""; };
+  const daysOut = compOn ? compWeekHTML(who, other, wpC, week, row, progCard) : days;
   const lastA = me.is_admin && !other ? lastViewed : null;
   const progPick = me.is_admin && !other ? `<div class="chips" style="margin-top:10px">${Object.entries(PROGRAMS).map(([id, n]) => `<button class="chip" data-plan-prog="${id}" aria-pressed="${+id === planProg}">${esc(n)}</button>`).join("")}</div>${lastA ? `<button class="btn ghost sm" style="margin-top:10px" data-plan-ath="${esc(lastA.id)}">Ver el plan de ${esc(lastA.name)}</button>` : ""}` : "";
   $("#app").innerHTML = `
@@ -1448,7 +1749,7 @@ function renderPlanCore() {
     ${visibleDays.length || compOn ? `<h2>Calentamiento</h2>
     <div class="day" style="--c:var(--ball-deep)">
       <div class="day-head"><div><div class="label">Antes de cada sesión · ${P.ankle?.length ? "15–20" : "10–15"} min</div><h3>${esc(P.warmTitle || "Foam roller + movilidad")}</h3></div><div class="dose">Ritmo<br>lento</div></div>
-      ${P.warm?.length ? `<div class="sec">${esc(WS[0])}</div>${P.warm.map(row).join("")}` : ""}${P.ankle?.length ? `<div class="sec">${esc(WS[1])}</div>${P.ankle.map(row).join("")}` : ""}${P.mov?.length ? `<div class="sec">${esc(WS[2])}</div>${P.mov.map(row).join("")}` : ""}
+      ${((wr) => `${P.warm?.length ? `<div class="sec">${esc(WS[0])}</div>${P.warm.map(wr).join("")}` : ""}${P.ankle?.length ? `<div class="sec">${esc(WS[1])}</div>${P.ankle.map(wr).join("")}` : ""}${P.mov?.length ? `<div class="sec">${esc(WS[2])}</div>${P.mov.map(wr).join("")}` : ""}`)(coachExRow(row, who, other))}
       <div class="note">${esc(P.warmNote || "Rueda despacio (unos 2–3 cm por segundo) y para 10–20 s en los puntos cargados. Evita rodar sobre articulaciones y zona lumbar. Un tobillo con buena dorsiflexión frena mejor en las salidas laterales y protege rodilla y tendón de Aquiles. Deja al menos 48 h entre la sesión de explosividad y un partido de competición.")}</div>
     </div>
     ${runGoalHTML(who, week, level)}
@@ -1615,7 +1916,9 @@ function readWeek() {
   document.querySelectorAll(".f-pdia:checked").forEach((x) => { const t = document.querySelector(`.f-pt[data-day="${x.value}"]`)?.value;
     pad[x.value] = { t: t === "tecnico" || t === "intenso" ? t : "", h: HHMM(document.querySelector(`.f-ph[data-day="${x.value}"]`)?.value) }; });
   const out = { fis, pad }; if (Object.keys(run).length) out.run = run;
-  if ($("#f-comp")?.checked) { const c = [...document.querySelectorAll(".f-cdia:checked")].map((x) => +x.value).sort((a, b) => a - b); if (c.length) out.comp = c; }
+  if ($("#f-comp")?.checked) { const c = [...document.querySelectorAll(".f-cdia:checked")].map((x) => +x.value).sort((a, b) => a - b); if (c.length) out.comp = c;
+  }
+  { const c = out.comp || [], cp = {}; document.querySelectorAll(".f-cpick").forEach((x) => { const d = +x.dataset.day; if (x.value && d in fis && !c.includes(d) && (c.length || !x.value.startsWith("_"))) cp[d] = x.value; }); if (Object.keys(cp).length) out.cpick = cp; }
   return out;
 }
 document.addEventListener("change", (e) => {
@@ -1625,6 +1928,10 @@ document.addEventListener("change", (e) => {
     const fr = $("#f-fis-rows"); if (fr) fr.innerHTML = fisRows(w.fis);
     const pr = $("#f-pad-rows"); if (pr) pr.innerHTML = padRows(w.pad);
     if (e.target.classList.contains("f-pdia") && e.target.checked && $("#f-nopadel")) $("#f-nopadel").checked = false;
+  }
+  if (e.target.matches?.(".f-fdia,.f-cdia")) {   // mostrar el selector de sesión solo en los días de físico
+    const f = new Set([...document.querySelectorAll(".f-fdia:checked")].map((x) => +x.value)), c = new Set([...document.querySelectorAll(".f-cdia:checked")].map((x) => +x.value));
+    document.querySelectorAll(".f-cpick-row").forEach((rw) => { const d = +rw.dataset.day; rw.style.display = f.has(d) && !c.has(d) ? "" : "none"; });
   }
   if (e.target.id === "f-comp") {
     const bx = $("#f-comp-box"); if (bx) bx.hidden = !e.target.checked;
@@ -1870,23 +2177,26 @@ function healthHTML(a) {
   return goal + wk + weekPlanHTML(a) + inj + wt;
 }
 // ---- Semana de cada lunes: el atleta puede cambiar sus días de esta semana desde Mi plan ----
-const mondayISO = () => { const d = new Date(); d.setDate(d.getDate() - todayDow()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// off = 0 esta semana, 1 la semana que viene (para preparar la programación con antelación)
+let wkOff = 0;
+const mondayISO = (off = 0) => { const d = new Date(); d.setDate(d.getDate() - todayDow() + 7 * off); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 function pruneWeeks(weeks) {
   const keep = Object.keys(weeks || {}).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort().slice(-4);
   return Object.fromEntries(keep.map((k) => [k, weeks[k]]));
 }
-function effWP(who, isCur) {
-  const b = who?.week_plan || {}, ov = isCur ? b.weeks?.[mondayISO()] : null;
-  return ov ? { fis: ov.fis || {}, pad: ov.pad || {}, run: ov.run || {}, comp: Array.isArray(ov.comp) ? ov.comp : [], thisWeek: true } : { fis: b.fis || {}, pad: b.pad || {}, run: b.run || {}, comp: [] };
+function effWP(who, isCur, off = 0) {
+  const b = who?.week_plan || {}, ov = isCur ? b.weeks?.[mondayISO(off)] : null;
+  return ov ? { fis: ov.fis || {}, pad: ov.pad || {}, run: ov.run || {}, comp: Array.isArray(ov.comp) ? ov.comp : [], cpick: ov.cpick || {}, thisWeek: true } : { fis: b.fis || {}, pad: b.pad || {}, run: b.run || {}, comp: [] };
 }
-let wkEdit = false;
+let wkEdit = false, wkCompOpen = false;   // wkCompOpen: abrir directamente con «competición» marcada
 function weekSummary(wp, autoRun) {
   const out = [], run = (wp.comp || []).length ? {} : Object.keys(wp.run || {}).length ? wp.run : autoRun || {};
   for (let i = 0; i < 7; i++) {
     const f = wp.fis && i in wp.fis, p = wp.pad && wp.pad[i], r = i in run, c = (wp.comp || []).includes(i); if (!f && !p && !r && !c) continue;
     const parts = [];
     if (c) parts.push(`<b style="color:var(--danger)">🏆 Competición</b>`);
-    if (f && !r && !c) parts.push(`Físico${wp.fis[i] ? ` ${esc(wp.fis[i])} h` : ""}`);
+    if (f && !r && !c) { const k = (wp.cpick || {})[i], t = k && !k.startsWith("_") ? (k.endsWith("~plio") ? { title: "Pliometría" } : k.endsWith("~agil") ? { title: "Agilidad" } : (P?.days || []).find((x) => x.key === k)) : null;
+      parts.push(`Físico${wp.fis[i] ? ` ${esc(wp.fis[i])} h` : ""}${t ? ` · <b>${esc(String(t.title || "").replace(/^Día \d+\s*·\s*/i, "").split("·")[0].trim())}</b>` : k === "_act" ? " · <b>Activación</b>" : k === "_rec" ? " · <b>Recuperación</b>" : ""}`); }
     if (r) parts.push(`🏃 Carrera${run[i] ? ` ${esc(run[i])} h` : ""}`);
     if (p) parts.push(`Pádel ${p.t === "intenso" ? `<b style="color:var(--danger)">intenso</b>` : p.t === "tecnico" ? "<b>técnico</b>" : ""}${p.h ? ` ${esc(p.h)} h` : ""}`);
     out.push(`<div class="row" style="justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line)"><b style="min-width:84px">${DOW[i]}</b><span style="text-align:right">${parts.join(" · ")}</span></div>`);
@@ -1895,44 +2205,62 @@ function weekSummary(wp, autoRun) {
 }
 function myWeekPanel(who, other, curW) {
   const padel = (+(who.program_id) || 1) === 1;
-  const mon = new Date(mondayISO() + "T12:00:00"), sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+  const off = wkOff, mon = new Date(mondayISO(off) + "T12:00:00"), sun = new Date(mon); sun.setDate(mon.getDate() + 6);
+  const wkTabs = !(me.is_admin && other) ? "" : `<div class="row" role="group" aria-label="Qué semana" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">
+    <button class="btn sm${off === -1 ? "" : " ghost"}" data-wkoff="-1" aria-pressed="${off === -1}">⬅ Semana pasada</button>
+    <button class="btn sm${off === 0 ? "" : " ghost"}" data-wkoff="0" aria-pressed="${off === 0}">Esta semana</button>
+    <button class="btn sm${off === 1 ? "" : " ghost"}" data-wkoff="1" aria-pressed="${off === 1}">📅 Semana que viene</button></div>`;
+  const esta = off === 1 ? "la semana que viene" : off === -1 ? "la semana pasada" : "esta semana";
   const f = (d) => `${d.getDate()} ${["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][d.getMonth()]}`;
-  const wp = effWP(who, true), has = Object.keys(wp.fis).length || Object.keys(wp.pad).length || Object.keys(wp.run).length;
+  const wp = effWP(who, true, off), has = Object.keys(wp.fis).length || Object.keys(wp.pad).length || Object.keys(wp.run).length;
   const ad = addonOf(who), km = ad?.prog === 7 ? "10 km" : "5 km";
   const runL = ad ? runDayList({ ...who, week_plan: wp }) : [], autoRun = ad ? Object.fromEntries(runL.map((v) => [v, wp.fis?.[v] || wp.run?.[v] || ""])) : null;
-  const head = `<h3>${other ? "Su semana" : "Tu semana"} · del ${f(mon)} al ${f(sun)}</h3>`;
-  const sub = `<p class="muted" style="font-size:13px;margin:4px 0 0">${wp.thisWeek ? (other ? "Cambiada para esta semana." : "Cambiada para esta semana.") : has ? (other ? "Su semana habitual (no la ha cambiado esta semana)." : "Tu semana habitual. Si esta semana es distinta, cámbiala.") : (other ? "Todavía no ha puesto sus días." : "Pon tus días de esta semana para colocar bien tu plan.")} Se aplica a la semana ${wkLabel(curW)} del plan.</p>`;
-  const monday = todayDow() === 0 && !wp.thisWeek;
+  const head = `${wkTabs}<h3>${off === 1 ? "Semana que viene" : off === -1 ? "Semana pasada" : other ? "Su semana" : "Tu semana"} · del ${f(mon)} al ${f(sun)}</h3>`;
+  curW = off === 1 ? (curW % 8) + 1 : off === -1 ? (curW === 1 ? 8 : curW - 1) : curW;
+  if (off === -1) return `<div class="panel" style="margin-top:14px">${head}
+    <p class="muted" style="font-size:13px;margin:4px 0 0">Semana ${wkLabel(curW)} del plan. Abajo ${other ? "tienes lo que le tocó" : "tienes lo que te tocó"}: cada sesión con ✓ si se marcó como hecha y, en cada ejercicio, «✓ Hecho» o «Sin marcar». Úsalo para no repetir ejercicios.</p>
+    ${(wp.comp || []).length ? `<div class="label" style="color:var(--danger);margin-top:8px">🏆 Fue semana de competición</div>` : ""}
+    <div style="margin-top:8px;font-size:15px">${weekSummary(wp, autoRun)}</div></div>`;
+  const sub = `<p class="muted" style="font-size:13px;margin:4px 0 0">${wp.thisWeek ? (other ? `Cambiada para ${esta}.` : `Cambiada para ${esta}.`) : has ? (other ? `Su semana habitual (no la ha cambiado para ${esta}).` : `Tu semana habitual. Si ${esta} es distinta, cámbiala.`) : (other ? "Todavía no ha puesto sus días." : "Pon tus días de esta semana para colocar bien tu plan.")} Se aplica a la semana ${wkLabel(curW)} del plan.</p>`;
+  const monday = !off && todayDow() === 0 && !wp.thisWeek;
   if (!wkEdit) return `<div class="panel" style="margin-top:14px${monday ? ";border:2px solid var(--ball-deep)" : ""}">${monday ? `<div class="label" style="color:var(--ball-deep)">Es lunes · revisa ${other ? "su" : "tu"} semana</div>` : ""}${head}${sub}
     ${(wp.comp || []).length ? `<div class="label" style="color:var(--danger);margin-top:8px">🏆 Semana de competición</div>` : ""}
     <div style="margin-top:8px;font-size:15px">${weekSummary(wp, autoRun)}</div>${ad ? `<p class="muted" style="font-size:13px;margin:6px 0 0">🏃 Carrera ${km}: después de 2 días seguidos de físico, el 3.º es carrera; el sábado también.</p>` : ""}
-    <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn sm" data-wkedit="1">${other ? (has ? "Cambiar su semana" : "Poner sus días de esta semana") : has ? "Cambiar mi semana" : "Poner mis días"}</button>${wp.thisWeek ? `<button class="btn ghost sm" data-wkreset="1">${other ? "Volver a su semana habitual" : "Volver a mi semana habitual"}</button>` : ""}</div></div>`;
+    <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">${(wp.comp || []).length ? "" : `<button class="btn sm" data-wkedit="1" data-wkcomp="1" style="background:var(--danger);border-color:var(--danger);color:#fff">🏆 Semana de competición</button>`}<button class="btn sm" data-wkedit="1">${other ? (has ? "Cambiar su semana" : `Poner sus días de ${esta}`) : has ? "Cambiar mi semana" : "Poner mis días"}</button>${wp.thisWeek ? `<button class="btn ghost sm" data-wkreset="1">${other ? "Volver a su semana habitual" : "Volver a mi semana habitual"}</button>` : ""}</div></div>`;
   const chips = (cls, has2) => `<span class="pick days" style="margin-top:6px">${DOW_SHORT.map((d, i) => `<label class="pick-i"><input type="checkbox" class="${cls}" value="${i}" ${has2(i) ? "checked" : ""}> ${d}</label>`).join("")}</span>`;
-  const compOn = (wp.comp || []).length > 0;
+  const compOn = (wp.comp || []).length > 0 || wkCompOpen;
   return `<div class="panel" style="margin-top:14px">${head}
-    <label class="pick-i comp-tg" style="margin-top:10px"><input type="checkbox" id="f-comp" ${compOn ? "checked" : ""}> 🏆 Esta semana ${other ? "tiene" : "tengo"} competición</label>
+    <label class="pick-i comp-tg" style="margin-top:10px"><input type="checkbox" id="f-comp" ${compOn ? "checked" : ""}> 🏆 ${off ? "La semana que viene" : "Esta semana"} ${other ? "tiene" : "tengo"} competición</label>
     <div class="field full" id="f-comp-box" style="margin-top:10px" ${compOn ? "" : "hidden"}><span class="label">¿Qué días ${other ? "compite" : "compites"}? (días de partido de la competición)</span>${chips("f-cdia", (i) => (wp.comp || []).includes(i))}
       <span class="muted" style="display:block;font-size:13px;margin-top:8px">Abajo marca los días que ${other ? "puede" : "puedes"} entrenar físico. Esa semana el plan cambia: sesiones cortas para llegar fresco, activación antes de competir y recuperación después.</span></div>
-    <div class="field full" style="margin-top:10px"><span class="label" id="f-fis-lbl">${compOn ? `¿Qué días ${other ? "puede" : "puedes"} entrenar físico esta semana? Marca los días y la hora` : ad ? "Días de entreno (físico y carrera) y hora" : "Días de físico y hora"}</span>${chips("f-fdia", (i) => i in wp.fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(wp.fis)}</div></div>
+    <div class="field full" style="margin-top:10px"><span class="label" id="f-fis-lbl">${compOn ? `¿Qué días ${other ? "puede" : "puedes"} entrenar físico ${esta}? Marca los días y la hora` : ad ? "Días de entreno (físico y carrera) y hora" : "Días de físico y hora"}</span>${chips("f-fdia", (i) => i in wp.fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(wp.fis)}</div></div>
+    ${me.is_admin && other ? `<div class="field full" style="margin-top:12px"><span class="label">¿Qué sesión toca cada día de físico?</span>
+        <span class="muted" style="display:block;font-size:12px;margin:2px 0 6px">${compOn ? "«Automática» = sesión corta para llegar fresco." : "«Automática» = la que le toca según su plan. Elige otra si quieres cambiarle el orden de la semana."}</span>
+        ${[0, 1, 2, 3, 4, 5, 6].map((i) => `<div class="row f-cpick-row" data-day="${i}" style="gap:8px;align-items:center;margin-top:6px;${i in wp.fis && !(wp.comp || []).includes(i) ? "" : "display:none"}"><b style="min-width:90px">${DOW[i]}</b>
+          <select class="f-cpick" data-day="${i}" style="flex:1;font-size:16px">${[["", "Automática"], ...((P?.days || []).flatMap((x) => planProg === 1 && x.key === "agil" ? [["agil~plio", "Pliometría"], ["agil~agil", "Agilidad"]] : [[x.key, String(x.title || x.key).replace(/^Día \d+\s*·\s*/i, "")]])), ...(compOn ? [["_act", "Activación pre-competición"], ["_rec", "Recuperación"]] : [])].map(([v, t]) => `<option value="${esc(v)}" ${(wp.cpick || {})[i] === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>`).join("")}</div>` : ""}
     ${padel ? `<div class="field full" style="margin-top:12px"><span class="label">Días de pádel: tipo de partido y hora</span>${chips("f-pdia", (i) => i in wp.pad)}<div class="wk-rows" id="f-pad-rows">${padRows(wp.pad)}</div>
       <span class="muted" style="display:block;font-size:13px;margin-top:8px"><b>Técnico:</b> clase, entreno o partido suave. <b>Intenso:</b> partido de competición o muy exigente.</span></div>` : ""}
     ${ad && !compOn ? `<p class="muted" style="font-size:13px;margin:8px 0 0">🏃 Marca todos tus días de entreno. Después de 2 días seguidos de físico, el 3.º será carrera ${km}; el sábado también.</p>` : ""}
-    <div class="row" style="margin-top:14px;gap:8px"><button class="btn" data-wksave="1">Guardar esta semana</button><button class="btn ghost" data-wkcancel="1">Cancelar</button></div>
-    <p class="muted" style="font-size:13px;margin:8px 0 0">${other ? "Solo cambia esta semana. Su semana habitual se cambia en su ficha → Editar datos." : "Solo cambia esta semana. Tu semana habitual sigue en Perfil → Mis datos."}</p></div>`;
+    <div class="row" style="margin-top:14px;gap:8px"><button class="btn" data-wksave="1">Guardar ${esta}</button><button class="btn ghost" data-wkcancel="1">Cancelar</button></div>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">${other ? `Solo cambia ${esta}. Su semana habitual se cambia en su ficha → Editar datos.` : `Solo cambia ${esta}. Tu semana habitual sigue en Perfil → Mis datos.`}</p></div>`;
 }
 async function saveMyWeek(reset) {
   const who = me.is_admin && viewAs ? viewAs : me;
-  const base = who.week_plan || {}, weeks = { ...(base.weeks || {}) }, mon = mondayISO();
+  const base = who.week_plan || {}, weeks = { ...(base.weeks || {}) }, mon = mondayISO(wkOff);
   if (!reset && $("#f-comp")?.checked && !document.querySelector(".f-cdia:checked")) throw new Error("Marca qué días compites");
   if (reset) delete weeks[mon]; else weeks[mon] = readWeek();
   const plan = { fis: base.fis || {}, pad: base.pad || {} }; if (base.run) plan.run = base.run; const pw = pruneWeeks(weeks); if (Object.keys(pw).length) plan.weeks = pw;
   await rpc("save_week_plan", { p_user: who.id, p_plan: plan });
-  who.week_plan = plan; const al = athletes.find((x) => x.id === who.id); if (al) al.week_plan = plan; wkEdit = false; toast(reset ? "Vuelve a la semana habitual" : "Semana guardada"); renderPlan();
+  who.week_plan = plan; const al = athletes.find((x) => x.id === who.id); if (al) al.week_plan = plan; wkEdit = false; wkCompOpen = false; toast(reset ? "Vuelve a la semana habitual" : wkOff ? "Semana que viene guardada" : "Semana guardada"); renderPlan();
 }
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-wkedit],[data-wkcancel],[data-wksave],[data-wkreset]"); if (!t) return;
-  if (t.dataset.wkedit) { wkEdit = true; return renderPlan(); }
-  if (t.dataset.wkcancel) { wkEdit = false; return renderPlan(); }
+  const t = e.target.closest("[data-wkedit],[data-wkcancel],[data-wksave],[data-wkreset],[data-wkoff]"); if (!t) return;
+  if (t.dataset.wkoff != null) {   // cambia también la semana del plan que se ve debajo
+    const who = me.is_admin && viewAs ? viewAs : me, cw = autoWeek(who, me.is_admin && viewAs ? viewDone : done);
+    const o = +t.dataset.wkoff; wkEdit = false; week = o === 1 ? (cw % 8) + 1 : o === -1 ? (cw === 1 ? 8 : cw - 1) : cw; showAllDays = o !== 0; store.set("zb-week", week); return renderPlan();
+  }
+  if (t.dataset.wkedit) { wkEdit = true; wkCompOpen = !!t.dataset.wkcomp; renderPlan(); if (wkCompOpen) setTimeout(() => $("#f-comp-box")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60); return; }
+  if (t.dataset.wkcancel) { wkEdit = false; wkCompOpen = false; return renderPlan(); }
   t.disabled = true;
   try { await saveMyWeek(!!t.dataset.wkreset); } catch (err) { toast(err.message || "No se ha podido guardar"); t.disabled = false; }
 });
@@ -1964,7 +2292,7 @@ async function renderAthlete() {
   $("#app").innerHTML = `<p class="muted" style="margin-top:24px">Cargando ficha…</p>`;
   let r, s;
   let prog = null;
-  try { [r, s, prog] = await Promise.all([fetchRecords(a.id), doneRowsFor(a.id), loadProgram(a.program_id || 1).catch(() => null)]); }
+  try { [r, s, prog] = await Promise.all([fetchRecords(a.id), doneRowsFor(a.id, a), loadProgram(a.program_id || 1).catch(() => null)]); }
   catch (e) { $("#app").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (tab !== "atletas" || openId !== a.id) return;
   if (!detail || detail.a.id !== a.id || !detail.sched) detail = { a, sched: { ...(a.schedule || {}) }, custom: JSON.parse(JSON.stringify(a.custom || {})), open: new Set() };
@@ -2195,7 +2523,12 @@ document.addEventListener("click", async (e) => {
     if (t.dataset.done) {
       const [w, d] = t.dataset.done.split("|"); t.disabled = true;
       let on;
-      try { on = await rpc(d.startsWith("run_") ? "toggle_run_session" : "toggle_session", { p_week: +w, p_day: d }); }
+      const fn = d.startsWith("run_") ? "toggle_run_session" : "toggle_session";
+      try {
+        on = await rpc(fn, { p_week: +w, p_day: d });
+        // Marca de la vuelta anterior: el primer toque la borra; el segundo la marca para esta vuelta
+        if (!on && staleDone.has(`${w}-${d}`)) { staleDone.delete(`${w}-${d}`); on = await rpc(fn, { p_week: +w, p_day: d }); }
+      }
       catch (err) { t.disabled = false; toast(err.message || "No se ha podido marcar la sesión"); return; }
       if (on) done[`${w}-${d}`] = true; else delete done[`${w}-${d}`];
       renderProgress(); return renderPlan();
@@ -2313,7 +2646,7 @@ document.addEventListener("click", async (e) => {
     }
     if (t.dataset.planGeneral) { lastViewed = viewAs; viewAs = null; viewKey = ""; return renderPlan(); }
     if (t.dataset.ficha) { openId = t.dataset.ficha; detail = null; return go("atletas"); }
-    if (t.dataset.planAth) { const a = athletes.find((x) => x.id === t.dataset.planAth); if (a) { viewAs = a; viewDone = {}; try { (await doneRowsFor(a.id)).forEach((r) => (viewDone[`${r.week}-${r.day}`] = true)); } catch (_) {} } viewKey = ""; return renderPlan(); }
+    if (t.dataset.planAth) { const a = athletes.find((x) => x.id === t.dataset.planAth); if (a) { viewAs = a; viewDone = {}; try { (await doneRowsFor(a.id, a)).forEach((r) => (viewDone[`${r.week}-${r.day}`] = true)); } catch (_) {} } viewKey = ""; return renderPlan(); }
     if (t.dataset.planProg) { if (viewAs) lastViewed = viewAs; viewAs = null; viewKey = ""; const id = +t.dataset.planProg; t.disabled = true; const d = await loadProgram(id); if (!d) { t.disabled = false; return toast("Ese programa todavía no existe en la base de datos"); } planProg = id; P = d; renderTabs(); return renderPlan(); }
     if (t.dataset.compProg) { const id = +t.dataset.compProg; t.disabled = true; const d = await loadProgram(id); if (!d) { t.disabled = false; return toast("Ese programa todavía no existe en la base de datos"); } planProg = id; P = d; renderTabs(); return renderCompetition(); }
     if (t.id === "back") { openId = null; detail = null; return renderAthletes(); }
@@ -2898,17 +3231,19 @@ document.addEventListener("click", async (e) => {
   document.head.appendChild(st); })();
 const veRoot = document.createElement("div"); document.body.appendChild(veRoot);
 function veClose() { veRoot.innerHTML = ""; }
-function veApply(qq) { document.querySelectorAll("a.vid").forEach((a) => { if (a.dataset.q === qq) { a.href = videoUrl(qq); a.textContent = "▶ Ver vídeo" + (VIDS[qq] ? " ★" : ""); } }); }
+let veOld = "";
+function veApply(qq) { document.querySelectorAll("a.vid").forEach((a) => { if (a.dataset.q === qq) { a.href = VIDS[qq] || a.href; a.textContent = "▶ Ver vídeo" + (VIDS[qq] ? " ★" : ""); } }); if (!VIDS[qq] && tab === "plan") renderPlan(); }
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-vedit],[data-vesave],[data-vedel],[data-veclose]"); if (!b || !me?.is_admin) return;
   if (b.dataset.vedit != null) {
-    const qq = b.dataset.vedit;
+    const qq = b.dataset.vedit, old = b.dataset.vold || "", nm = b.dataset.vname || qq, curV = VIDS[qq] || VIDS[old] || "";
+    veOld = old;
     veRoot.innerHTML = `<div class="ve-back" data-veclose="1"></div><div class="ve-sheet" role="dialog" aria-modal="true" aria-label="Mi vídeo para este ejercicio">
       <h3 style="margin:0">Tu vídeo para este ejercicio</h3>
-      <p class="muted" style="font-size:13px;margin:6px 0 10px">Ejercicio: <b>${esc(qq)}</b>. Pega el enlace (YouTube, Instagram, TikTok, Vimeo o Google Drive). Lo verán todos tus atletas en este ejercicio.</p>
+      <p class="muted" style="font-size:13px;margin:6px 0 10px">Ejercicio: <b>${esc(nm)}</b>. Pega el enlace (YouTube, Instagram, TikTok, Vimeo o Google Drive). Se queda guardado para <b>todos tus atletas</b>, en cualquier programa y semana donde salga este ejercicio.</p>
       <label class="label" for="ve-url">Enlace del vídeo</label>
-      <input id="ve-url" type="url" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(VIDS[qq] || "")}">
-      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-vesave="${esc(qq)}">Guardar</button>${VIDS[qq] ? `<button class="btn ghost" data-vedel="${esc(qq)}">Quitar mi vídeo</button>` : ""}<button class="btn ghost" data-veclose="1">Cancelar</button></div>
+      <input id="ve-url" type="url" inputmode="url" autocomplete="off" placeholder="https://…" value="${esc(curV)}">
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" data-vesave="${esc(qq)}">Guardar</button>${curV ? `<button class="btn ghost" data-vedel="${esc(qq)}">Quitar mi vídeo</button>` : ""}<button class="btn ghost" data-veclose="1">Cancelar</button></div>
       <p class="muted" style="font-size:12px;margin:10px 0 0">Si lo quitas, vuelve a salir el vídeo automático.</p></div>`;
     setTimeout(() => $("#ve-url")?.focus(), 50); return;
   }
@@ -2922,6 +3257,7 @@ document.addEventListener("click", async (e) => {
       VIDS[qq] = url; toast("Vídeo guardado");
     } else {
       await q(sb.from("video_links").delete().eq("q", qq));
+      if (veOld && veOld !== qq && VIDS[veOld]) { await q(sb.from("video_links").delete().eq("q", veOld)).catch(() => {}); delete VIDS[veOld]; }
       delete VIDS[qq]; toast("Vuelve el vídeo automático");
     }
     veApply(qq); veClose();
@@ -3067,24 +3403,32 @@ function compPlan(wp, P0) {
   });
   const M = P0?.matchday?.blocks?.length ? P0.matchday : GEN_COMP.matchday;
   comp.forEach((d, i) => (out[d] = { t: "match", s: i === 0 || comp[i - 1] !== d - 1 ? M : GEN_COMP.matchday2 }));
+  // Lo que eligió el entrenador para cada día de físico (sesión del programa o recuperación)
+  Object.entries(wp.cpick || {}).forEach(([d, k]) => { d = +d; if (!out[d] || out[d].t === "match") return;
+    if (k === "_rec") out[d] = { t: "rec", s: GEN_COMP.rec }; else if (k === "_act") out[d] = { t: "act", s: S[S.length - 1] }; else if (P0?.days?.some((x) => x.key === k.split("~")[0])) out[d] = { t: "prog", key: k }; });
   return { comp, first, days: out };
 }
-function compWeekHTML(who, other, wp, week, rowF) {
+// Fila con «Cambiar», «Nota» y «Quitar» del entrenador para bloques sueltos (calentamiento, semana de competición…)
+function coachExRow(rowF, who, other) {
+  return (w) => { if (HIDE_EX(w[0])) return ""; const ni = noImpact([w[0], w[3] || "", w[1], w[2]], planProg), ww = ni ? [ni[0], w[1], ni[3], ni[1]] : w;
+    COMP_NAMES.add(plain(ww[0]));
+    const ms = mySwapOf(who, ww[0]), shown = ms?.n ? [ms.n, ms.d || ww[1], ms.v || ms.n, ms.c || ""] : ms?.d ? [ww[0], ms.d, ww[2], ww[3]] : ww;
+    let h = rowF([shown[0], shown[1], shown[2], cueFor(shown[0], shown[3])]);
+    if (ms?.n && !(me.is_admin && other)) h = h.replace(/<\/div>$/, `<span class="cue" style="color:var(--ball-deep);font-weight:700">Cambiado por tu entrenador</span></div>`);
+    if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], !!(ms?.n || ms?.d)) + "</div>");
+    return exFin(ww[0], h); };
+}
+function compWeekHTML(who, other, wp, week, rowF, progCard) {
   const cp = compPlan(wp, P); if (!cp) return "";
   // Filas con nota y «Quitar» del entrenador (sin «Cambiar»: son sesiones de la semana de competición)
-  const row = (w) => { const ni = noImpact([w[0], w[3] || "", w[1], w[2]], planProg), ww = ni ? [ni[0], w[1], ni[3], ni[1]] : w;
-    COMP_NAMES.add(plain(ww[0]));
-    const ms = mySwapOf(who, ww[0]), shown = ms?.n ? [ms.n, ww[1], ms.v || ms.n, ms.c || ""] : ww;
-    let h = rowF(shown);
-    if (ms?.n && !(me.is_admin && other)) h = h.replace(/<\/div>$/, `<span class="cue" style="color:var(--ball-deep);font-weight:700">Cambiado por tu entrenador</span></div>`);
-    if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], !!ms?.n) + "</div>");
-    return exFin(ww[0], h); };
+  const row = coachExRow(rowF, who, other);
   const names = cp.comp.map((d) => DOW[d]);
   const list = names.length > 1 ? names.slice(0, -1).join(", ") + " y " + names[names.length - 1] : names[0];
   const ck = (d, t) => ` data-ck="${esc(`${who.id}|${planProg}|${week}|comp-${d}-${t}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`;
   const hora = (d, t) => { const h = t === "match" ? wp.pad?.[d]?.h : wp.fis?.[d]; return h ? ` · ${esc(h)} h` : ""; };
   const tag = { s: ["Semana de", "competición"], act: ["Semana de", "competición"], light: ["Semana de", "competición"], rec: ["Después de", "competir"], match: ["Día de", "competición"] };
   const cards = Object.keys(cp.days).map(Number).sort((a, b) => a - b).map((d) => {
+    if (cp.days[d].t === "prog") return progCard ? progCard(cp.days[d].key, d) : "";
     const { t, s: x } = cp.days[d], dist = cp.first - d;
     let lbl = String(x.label || "").replace(/^Sesión \d+\s*·\s*/i, "");
     if (t !== "match") {   // días que faltan de verdad, no el rango del programa
@@ -3097,7 +3441,7 @@ function compWeekHTML(who, other, wp, week, rowF) {
       ${x.note ? `<div class="note">${esc(x.note)}</div>` : ""}</article>`;
   }).join("");
   const noFis = !Object.keys(wp.fis || {}).some((d) => !cp.comp.includes(+d));
-  return `<div class="banner" style="margin-top:14px;border-left:4px solid var(--danger)">🏆 <b>Semana de competición: ${esc(list)}.</b> Esta semana ${other ? "su" : "tu"} plan cambia: sesiones cortas para llegar fresco${cp.first < 6 ? " y recuperación después" : ""}. La semana que viene vuelve el plan normal.</div>
+  return `<div class="banner" style="margin-top:14px;border-left:4px solid var(--danger)">🏆 <b>Semana de competición: ${esc(list)}.</b> ${wkOff ? "La semana que viene" : "Esta semana"} ${other ? "su" : "tu"} plan cambia: sesiones cortas para llegar fresco${cp.first < 6 ? " y recuperación después" : ""}. La semana que viene vuelve el plan normal.</div>
     ${noFis ? `<p class="muted" style="font-size:14px;margin:10px 0 0">${other ? "No ha marcado" : "No has marcado"} días de físico esta semana: solo ${other ? "tiene" : "tienes"} la activación antes de competir.</p>` : ""}${cards}`;
 }
 
@@ -3169,18 +3513,21 @@ document.addEventListener("click", (e) => {
 const swapKeyOf = (name) => plain(name).slice(0, 80);
 function mySwapOf(who, name) { const m = who?.my_swaps; return m && m[swapKeyOf(name)] || null; }
 // Grupo de ejercicios del mismo tipo: su familia; si no, la familia, isometría o activación que lo contenga
+const baseName = (n) => String(n || "").replace(/ \(\d+\.º\)$/, "");
 function swapPool(name) {
+  name = baseName(name);
   const p = plain(name), has = (pool) => pool.some((x) => plain(x.n) === p);
-  const f = famOf(name, planProg); if (f) return f.pool;
-  const g = FAMILIES.find((x) => has(x.pool)); if (g) return g.pool;
+  const f = famOf(name, planProg); if (f) return [...f.pool, ...(f.more || [])];
+  const g = FAMILIES.find((x) => has(x.pool) || has(x.more || [])); if (g) return [...g.pool, ...(g.more || [])];
   for (const set of Object.values(ISO)) for (const pool of Object.values(set)) if (has(pool)) return pool;
   const act = ACTIV.map((x) => ({ n: x[0], c: x[1] })); if (has(act)) return act;
   if (COMP_NAMES.has(p)) return has(COMP_STR) ? COMP_STR : COMP_ACT;   // semana de competición
   return [];
 }
 function swapOptions(name) {
+  name = baseName(name);
   const pool = swapPool(name); if (!pool.length) return [];
-  return pool.filter((x) => plain(x.n) !== plain(name) && !(planProg === 5 && x.no5) && !(planProg === 1 && /(salto|caida).*cajon/.test(plain(x.n)))).slice(0, 8);
+  return pool.filter((x) => plain(x.n) !== plain(name) && !(planProg === 5 && x.no5) && !(planProg === 1 && /(salto|caida).*cajon/.test(plain(x.n)))).slice(0, 24);
 }
 function swapBtn(orig, swapped) {
   if (!swapped && !me?.is_admin && !swapOptions(orig).length) return "";   // el entrenador siempre puede poner uno personalizado
@@ -3188,14 +3535,29 @@ function swapBtn(orig, swapped) {
 }
 const swRoot = document.createElement("div"); document.body.appendChild(swRoot);
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-swapex],[data-swpick],[data-swreset],[data-swclose],[data-swcustom]"); if (!b) return;
+  const b = e.target.closest("[data-swapex],[data-swpick],[data-swreset],[data-swclose],[data-swcustom],[data-swdose],[data-cxdel]"); if (!b) return;
+  if (b.dataset.cxdel != null) {   // borrar de «Tus ejercicios» (no se quita a quien ya lo tenga puesto)
+    if (!me?.is_admin) return; const n = b.dataset.cxdel; b.disabled = true;
+    try { await q(sb.from("custom_ex").delete().eq("name", n)); CUSTOM_EX = CUSTOM_EX.filter((x) => x.n !== n); b.closest(".row")?.remove(); toast("Borrado de tus ejercicios"); }
+    catch (err) { b.disabled = false; toast(err.message || "No se ha podido borrar"); }
+    return;
+  }
   const who = me.is_admin && viewAs && tab === "plan" ? viewAs : me;
   if (b.dataset.swclose) { swRoot.innerHTML = ""; return; }
   if (b.dataset.swapex != null) {
     const orig = b.dataset.swapex, cur = mySwapOf(who, orig), opts = swapOptions(orig);
     swRoot.innerHTML = `<div class="ve-back" data-swclose="1"></div><div class="ve-sheet" role="dialog" aria-modal="true" aria-label="Cambiar ejercicio" style="max-height:85vh;overflow:auto">
-      <h3 style="margin:0">Cambiar ejercicio</h3>
+      <h3 style="margin:0">Cambiar ejercicio o series</h3>
       <p class="muted" style="font-size:13px;margin:6px 0 10px">En el plan: <b>${esc(orig)}</b>. Elige otro que trabaja lo mismo (por ejemplo, si no tienes la máquina o te molesta). Se cambia en todas las semanas.</p>
+      ${me.is_admin ? `<div style="border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:14px">
+      <label class="label" for="sw-d" style="display:block;margin:0 0 4px">🔢 Series y repeticiones</label>
+      <input id="sw-d" maxlength="40" placeholder="Ej.: 3 × 10 · 4 × 30 s · 3 × 8 por pierna" value="${esc(cur?.d || "")}" style="font-size:16px;width:100%;box-sizing:border-box">
+      <button class="btn" style="margin-top:8px;width:100%" data-swdose="${esc(orig)}">Guardar solo las series${cur?.n ? "" : " (mismo ejercicio)"}</button>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Vacío = las del plan. Si además eliges otro ejercicio abajo o pones uno personalizado, se guardan con estas series.</p></div>
+      <h3 style="margin:0 0 8px;font-size:16px">⇄ Cambiar por otro ejercicio</h3>` : ""}
+      ${me.is_admin && CUSTOM_EX.length ? `<div style="margin-bottom:14px">
+        <h3 style="margin:0 0 8px;font-size:16px">⭐ Tus ejercicios</h3>
+        <div style="display:grid;gap:8px">${CUSTOM_EX.map((o) => `<div class="row" style="gap:6px;align-items:stretch"><button class="btn ghost" style="flex:1;text-align:left;white-space:normal;${cur && plain(cur.n) === plain(o.n) ? "border:2px solid var(--ball-deep)" : ""}" data-swpick="${esc(o.n)}" data-swc="${esc(o.c || "")}" data-swv="${esc(o.v || "")}" data-orig="${esc(orig)}"><b>${esc(o.n)}</b>${o.v ? " ▶" : ""}${o.c ? `<br><span class="muted" style="font-size:13px;font-weight:500">${esc(o.c)}</span>` : ""}</button><button class="btn ghost sm" data-cxdel="${esc(o.n)}" aria-label="Borrar ${esc(o.n)} de tus ejercicios">✕</button></div>`).join("")}</div></div>` : ""}
       <div style="display:grid;gap:8px">${opts.map((o) => `<button class="btn ghost" style="text-align:left;white-space:normal;${cur && plain(cur.n) === plain(o.n) ? "border:2px solid var(--ball-deep)" : ""}" data-swpick="${esc(o.n)}" data-swc="${esc(o.c || "")}" data-orig="${esc(orig)}"><b>${esc(o.n)}</b><br><span class="muted" style="font-size:13px;font-weight:500">${esc(o.c || "")}</span></button>`).join("") || `<p class="muted">No hay alternativas para este ejercicio.</p>`}</div>
       ${me.is_admin ? `<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px">
         <h3 style="margin:0;font-size:16px">✍️ Ejercicio personalizado</h3>
@@ -3206,20 +3568,31 @@ document.addEventListener("click", async (e) => {
           <input id="swc-v" type="url" inputmode="url" maxlength="300" placeholder="Enlace del vídeo (opcional)" value="${esc(cur?.own ? cur.v || "" : "")}" style="font-size:16px">
           <button class="btn" data-swcustom="${esc(orig)}">Poner este ejercicio</button>
         </div></div>` : ""}
-      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">${cur ? `<button class="btn" data-swreset="${esc(orig)}">Volver al ejercicio original</button>` : ""}<button class="btn ghost" data-swclose="1">Cancelar</button></div></div>`;
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">${cur ? `<button class="btn" data-swreset="${esc(orig)}">${cur.n ? "Volver al ejercicio y series originales" : "Volver a las series del plan"}</button>` : ""}<button class="btn ghost" data-swclose="1">Cancelar</button></div></div>`;
     return;
+  }
+  const dIn = () => ($("#sw-d")?.value || "").replace(/[<>]/g, "").trim().slice(0, 40);
+  if (b.dataset.swdose != null) {
+    const orig = b.dataset.swdose, m = { ...(who.my_swaps || {}) }, k = swapKeyOf(orig), dd = dIn();
+    if (!dd && !m[k]) { toast("Escribe las series y repeticiones"); $("#sw-d")?.focus(); return; }
+    m[k] = { ...(m[k] || {}) }; if (dd) m[k].d = dd; else delete m[k].d;
+    if (!m[k].n && !m[k].d) delete m[k];   // sin cambios: vuelve al plan
+    await saveSwaps(who, m, b, dd ? "Series guardadas" : "Vuelven las series del plan"); return;
   }
   if (b.dataset.swcustom != null) {
     const orig = b.dataset.swcustom, n = ($("#swc-n")?.value || "").replace(/[<>]/g, "").trim().slice(0, 80);
     const c = ($("#swc-c")?.value || "").replace(/[<>]/g, "").trim().slice(0, 200), v = ($("#swc-v")?.value || "").trim();
     if (!n) { toast("Escribe el nombre del ejercicio"); $("#swc-n")?.focus(); return; }
     if (v && !VID_OK.test(v)) { toast("El enlace del vídeo tiene que ser de YouTube, Instagram, TikTok, Vimeo o Google Drive"); $("#swc-v")?.focus(); return; }
-    const m = { ...(who.my_swaps || {}) }; m[swapKeyOf(orig)] = { n, c, own: 1, ...(v ? { v: v.slice(0, 300) } : {}) };
-    await saveSwaps(who, m, b, "Ejercicio personalizado puesto");
+    const m = { ...(who.my_swaps || {}) }, dd = dIn(); m[swapKeyOf(orig)] = { n, c, own: 1, ...(v ? { v: v.slice(0, 300) } : {}), ...(dd ? { d: dd } : {}) };
+    // a tu biblioteca (para elegirlo con otros atletas) y su vídeo, por nombre, para todos
+    q(sb.from("custom_ex").upsert({ name: n, cue: c || null, video: v ? v.slice(0, 300) : null })).then(() => { CUSTOM_EX = [...CUSTOM_EX.filter((x) => plain(x.n) !== plain(n)), { n, c, v }].sort((a, z) => a.n.localeCompare(z.n)); }).catch(() => toast("Se ha puesto, pero no se ha podido guardar en «Tus ejercicios»"));
+    if (v) { const vk = vKey(null, n); VIDS[vk] = v; q(sb.from("video_links").upsert({ q: vk, url: v, updated_at: new Date().toISOString() })).catch(() => {}); }
+    await saveSwaps(who, m, b, "Ejercicio personalizado puesto y guardado en «Tus ejercicios»");
     return;
   }
   const orig = b.dataset.orig ?? b.dataset.swreset, m = { ...(who.my_swaps || {}) }, k = swapKeyOf(orig);
-  if (b.dataset.swpick != null) m[k] = { n: b.dataset.swpick.slice(0, 80), c: (b.dataset.swc || "").slice(0, 200) }; else delete m[k];
+  if (b.dataset.swpick != null) { const dd = dIn(); m[k] = { n: b.dataset.swpick.slice(0, 80), c: (b.dataset.swc || "").slice(0, 200), ...(b.dataset.swv && VID_OK.test(b.dataset.swv) ? { v: b.dataset.swv.slice(0, 300) } : {}), ...(dd ? { d: dd } : {}) }; } else delete m[k];
   await saveSwaps(who, m, b, b.dataset.swpick != null ? "Ejercicio cambiado" : "Vuelve el ejercicio original");
 });
 async function saveSwaps(who, m, b, msg) {
