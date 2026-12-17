@@ -668,6 +668,13 @@ function finisherHTML(pz) {
 // Semana por fecha: custom.start = lunes de su semana 1A (lo pone el entrenador). Sube sola cada lunes; tras la 4B vuelve a la 1A.
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const mondayOf = (d = new Date()) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+// Bloque (vuelta de 8 semanas) por calendario: 0 = primer bloque. null si el atleta no tiene fecha de inicio.
+function calLap(a) {
+  const st = a?.custom?.start; if (!st || !/^\d{4}-\d{2}-\d{2}$/.test(st)) return null;
+  const [y, m, d] = st.split("-").map(Number), n = Math.floor((mondayOf() - new Date(y, m - 1, d)) / (7 * 864e5));
+  return n < 0 ? 0 : Math.floor(n / 8);
+}
+let planLap = 0;   // bloque de la semana que se está viendo (cambia la selección de ejercicios)
 function calWeek(a) {
   const st = a?.custom?.start; if (!st || !/^\d{4}-\d{2}-\d{2}$/.test(st)) return null;
   const [y, m, d] = st.split("-").map(Number), n = Math.floor((mondayOf() - new Date(y, m - 1, d)) / (7 * 864e5));
@@ -1432,6 +1439,21 @@ function hyroxDay(d, w, level, phase, idx) {
     note: "Parte 1: fuerza con buena técnica y descanso completo. Parte 2: el WOD a ritmo de competición. Iniciación: peso ligero y menos repeticiones si hace falta. Cada semana cambian los ejercicios y el WOD." };
 }
 function weekEx(d, w, V, i, e, prog, used) {
+  if (planLap > 0 && !d.plio && e[2] !== "sec") {
+    // Bloque 2, 3…: otras variantes del mismo tipo de ejercicio. Si el entrenador tocó el ejercicio del bloque 1
+    // (cambio, nota o quitar), se mantiene el del bloque 1 para no perder su ajuste.
+    const lap = planLap; planLap = 0; const r0 = weekEx(d, w, V, i, e, prog, new Set(used)); planLap = lap;
+    const ms = curWho?.my_swaps || {}, k0 = swapKeyOf(r0[0]);
+    if (ms[k0] || ms["~x:" + k0] || ms["~n:" + k0]) { used.add(plain(r0[0])); return r0; }
+    if (prog === 8 && i < 3) return r0;
+    if ((d.ex[V] || []).slice(0, i).some((x) => x[2] === "sec" && /^WOD/.test(x[0]))) return r0;
+    const f = famOf(e[0], prog); if (!f) return r0;
+    const ok = (x) => !(prog === 5 && x.no5) && !(prog === 1 && /salto.*cajon/.test(plain(x.n))) && !used.has(plain(x.n));
+    const all = f.pool.filter(ok); if (!all.length) return r0;
+    const pick = all[(w + i * 2 + d.key.length + lap * 5) % all.length];
+    used.add(plain(pick.n));
+    return [pick.n, pick.c || e[1], e[2], pick.n];
+  }
   if (d.plio) return e;
   const base = ["A", "B", "C"];
   const same = (a, b) => (d.ex[a] || []).map((x) => plain(x[0])).join("|") === (d.ex[b] || []).map((x) => plain(x[0])).join("|");
@@ -1653,6 +1675,7 @@ function renderPlanCore() {
   const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2], w[0])}</div>`;
   const curW = autoWeek(who, D0), nextW = (curW % 8) + 1, prevW = curW === 1 ? 8 : curW - 1;
   wkOff = !(me.is_admin && other) ? 0 : week === nextW && nextW !== curW ? 1 : week === prevW && prevW !== curW ? -1 : 0;   // el atleta solo ve su semana   // el panel «Tu semana» sigue a la semana del plan que miras
+  const lap0 = calLap(who); planLap = lap0 == null ? 0 : Math.max(0, lap0 + (wkOff === 1 && nextW < curW ? 1 : wkOff === -1 && prevW > curW ? -1 : 0));
   if (wkOff === 1 && nextW < curW) D = Object.fromEntries(Object.entries(D0).filter(([k]) => !k.startsWith(nextW + "-")));   // la que viene empieza vuelta nueva: sin marcas viejas
   if (wkOff === -1 && prevW > curW) { D = { ...D0 }; (STALE[who.id] || new Set()).forEach((k) => { if (k.startsWith(prevW + "-")) D[k] = true; }); }   // la pasada era de la vuelta anterior
   const whoW = { ...who, week_plan: week === curW ? effWP(who, true) : wkOff ? effWP(who, true, wkOff) : effWP(who, false) };
@@ -1736,13 +1759,14 @@ function renderPlanCore() {
   const progPick = me.is_admin && !other ? `<div class="chips" style="margin-top:10px">${Object.entries(PROGRAMS).map(([id, n]) => `<button class="chip" data-plan-prog="${id}" aria-pressed="${+id === planProg}">${esc(n)}</button>`).join("")}</div>${lastA ? `<button class="btn ghost sm" style="margin-top:10px" data-plan-ath="${esc(lastA.id)}">Ver el plan de ${esc(lastA.name)}</button>` : ""}` : "";
   $("#app").innerHTML = `
     ${other ? `<div class="banner" style="margin-top:18px;border-left:4px solid var(--ball)"><b>Estás viendo el plan de ${esc(who.name)}</b>, tal como lo ve en su móvil: su programa, sus días y sus adaptaciones.<div class="row" style="margin-top:10px;gap:8px"><button class="btn sm" data-plan-general="1">Ver planes generales</button><button class="btn ghost sm" data-ficha="${esc(who.id)}">Ficha de ${esc(who.name.split(" ")[0])}</button></div></div>` : ""}
+    ${other && lap0 != null && curW === 8 ? `<div class="banner" style="margin-top:12px;border-left:4px solid var(--danger)">🔄 <b>Esta semana termina su bloque ${lap0 + 1}.</b> Antes del lunes revisa su nivel, su objetivo y el ajuste de series en su ficha: el lunes empieza el <b>bloque ${lap0 + 2}</b>, con ejercicios renovados.<div class="row" style="margin-top:10px"><button class="btn sm" data-ficha="${esc(who.id)}">Revisar su ficha</button></div></div>` : ""}
     <h2>${other ? "Su programa" : "Tu programa"}</h2>
-    <div class="phase"><b>${esc(P.name || progName(planProg))}</b><div class="muted" style="font-size:14px">${me.is_admin && !other ? "Planes generales: elige el programa que quieras ver." : `2 meses (8 semanas) · ${SD.length} ${SD.length === 1 ? "sesión" : "sesiones"} por semana.`}</div>${progPick}</div>
+    <div class="phase"><b>${esc(P.name || progName(planProg))}</b><div class="muted" style="font-size:14px">${me.is_admin && !other ? "Planes generales: elige el programa que quieras ver." : `Plan a largo plazo en bloques de 8 semanas que se van renovando · ${SD.length} ${SD.length === 1 ? "sesión" : "sesiones"} por semana.`}</div>${progPick}</div>
     ${(me.is_admin && !other) || addonRender ? "" : myWeekPanel(who, other, curW)}
     <h2>Semana del plan</h2>
     <p class="muted" style="font-size:13px;margin:-4px 0 0">A = primer mes · B = segundo mes</p>
     <div class="weeks">${Array.from({ length: 8 }, (_, i) => { const w = i + 1; return `<button class="wk" aria-pressed="${w === week}" data-w="${w}" aria-label="Semana ${wkLabel(w)}">${wkLabel(w)}<small>${((sw) => `${sw.filter((d) => D[w + "-" + d.key]).length}/${sw.length}`)(sessionsFor(P, who, w))}</small></button>`; }).join("")}</div>
-    <div class="phase"><div class="label">Semana ${wkLabel(week)} · ${esc(LV[level])}</div><b>${esc(P.phases[p].name)} · ${esc(P.variants?.[VAR(week)] || "Rutina " + VAR(week))}</b><div class="muted" style="font-size:14px">${esc(P.phases[p].txt)}</div>${anyPct ? `<div style="font-size:13px;margin-top:8px"><span class="pct">% </span> Carga en % de tu máximo (1RM): el peso que podrías levantar 1 sola vez. Si no lo sabes, elige un peso con el que te sobren las repeticiones que marca el RPE/RIR.</div>` : ""}</div>
+    <div class="phase"><div class="label">${lap0 != null ? `Bloque ${planLap + 1} · ` : ""}Semana ${wkLabel(week)} · ${esc(LV[level])}</div><b>${esc(P.phases[p].name)} · ${esc(P.variants?.[VAR(week)] || "Rutina " + VAR(week))}</b><div class="muted" style="font-size:14px">${esc(P.phases[p].txt)}</div>${anyPct ? `<div style="font-size:13px;margin-top:8px"><span class="pct">% </span> Carga en % de tu máximo (1RM): el peso que podrías levantar 1 sola vez. Si no lo sabes, elige un peso con el que te sobren las repeticiones que marca el RPE/RIR.</div>` : ""}</div>
     ${pz.notes.length ? `<div class="panel" style="margin-top:14px"><h3>Plan adaptado a ti</h3><ul style="margin:8px 0 0;padding-left:18px;font-size:14px">${pz.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
     ${planned && !compOn ? `<h2>Día</h2>${dowPick}` : ""}
     ${compOn ? "" : restCard}
@@ -2094,7 +2118,7 @@ async function renderAthletes() {
     <div class="athletes">${list.length ? list.map((a) => `<button class="ath" data-open="${esc(a.id)}">
       ${avatarHTML(a)}
       <span style="min-width:0"><div class="nm">${esc(a.name)}</div>
-      <div class="meta">${a.has_injury ? `<b style="color:var(--danger)">⚠ Lesión</b> · ` : ""}${esc(progName(a.program_id))} · ${esc(a.level)} · ${a.age ?? "—"} años · ${a.height_cm ?? "—"} cm · ${a.weight_kg ?? "—"} kg</div></span>
+      <div class="meta">${a.has_injury ? `<b style="color:var(--danger)">⚠ Lesión</b> · ` : ""}${calLap(a) != null && calWeek(a) === 8 ? `<b style="color:var(--danger)">🔄 Fin de bloque</b> · ` : calLap(a) ? `Bloque ${calLap(a) + 1} · ` : ""}${esc(progName(a.program_id))} · ${esc(a.level)} · ${a.age ?? "—"} años · ${a.height_cm ?? "—"} cm · ${a.weight_kg ?? "—"} kg</div></span>
       ${accessPill(a)}</button>`).join("") : `<div class="empty"><b>Todavía no hay atletas.</b><br>Pásales el enlace de la app para que creen su cuenta.</div>`}</div>`;
 }
 
