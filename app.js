@@ -1702,7 +1702,8 @@ function renderPlanCore() {
   const dowPick = planned ? `<div class="weeks" style="grid-template-columns:repeat(7,minmax(0,1fr))">${DOW_SHORT.map((n, i) => {
       const ds = SD.filter((d, j) => byDow[j] === i);
       const ok = ds.length && ds.every((d) => D[`${week}-${d.key}`]);
-      return `<button class="wk" data-dow="${i}" aria-pressed="${!showAllDays && i === selDow}" aria-label="${DOW[i]}${ds.length ? ": " + esc(ds.map(shortName).join(", ")) : ": descanso"}">${n}<small>${ds.length ? (ok ? "✓ hecho" : "entreno") : "libre"}</small></button>`; }).join("")}</div>
+      const ckSrc = other ? (who.ex_checks || {}) : { ...(me.ex_checks || {}), ...CK }, part = !ok && ds.some((d) => { const b = `${who.id}|${planProg}|${week}|${d.key}${d.picked ? "@" + d.fixDay : ""}|`; return Object.keys(ckSrc).some((k) => k.startsWith(b)); });
+      return `<button class="wk" data-dow="${i}" aria-pressed="${!showAllDays && i === selDow}" aria-label="${DOW[i]}${ds.length ? ": " + esc(ds.map(shortName).join(", ")) : ": descanso"}">${n}<small>${ds.length ? (ok ? "✓ hecho" : part ? "a medias" : "entreno") : "libre"}</small></button>`; }).join("")}</div>
     <div class="row" style="margin-top:8px;justify-content:space-between"><span class="muted" style="font-size:13px">${i18nToday()}</span><button class="btn ghost sm" data-alldays="1">${showAllDays ? "Ver solo un día" : "Ver toda la semana"}</button></div>` : "";
   const restCard = planned && !showAllDays && !todaySess.length ? `<div class="panel"><h3>${selDow === todayDow() ? "Hoy" : DOW[selDow]} toca descanso</h3>
     <p class="muted" style="font-size:14px;margin:6px 0 0">Recuperar también es entrenar. Si te apetece moverte, da un paseo de 20–30 minutos o haz la movilidad del calentamiento.</p>
@@ -3527,8 +3528,9 @@ document.addEventListener("click", (e) => {
   const on = !CK[id]; if (on) CK[id] = 1; else delete CK[id]; ckSave();
   row.classList.toggle("ck-on", on); b.setAttribute("aria-pressed", on); b.textContent = on ? "✓ Hecho" : "Marcar hecho";
   const [n, t] = ckCount(art);
-  if (on && n === t) { const d = art.querySelector("[data-done]"); if (d && d.getAttribute("aria-pressed") !== "true") { toast("¡Todos los ejercicios hechos! Marca la sesión como hecha"); d.classList.add("pulse"); } }
-  else if (on) { const nx = [...art.querySelectorAll(".ex[data-ckid]:not(.ck-on)")][0]; if (nx) nx.scrollIntoView({ behavior: "smooth", block: "center" }); }
+  if (on && n === t) { const d = art.querySelector("[data-done]"); if (d && d.getAttribute("aria-pressed") !== "true") { toast("¡Todos los ejercicios hechos! Sesión completada ✓"); d.click(); } }
+  else { const w = document.querySelector('.wk[data-dow][aria-pressed="true"] small'); if (w && !/hecho/.test(w.textContent)) w.textContent = n ? "a medias" : "entreno";
+    if (on) { const nx = [...art.querySelectorAll(".ex[data-ckid]:not(.ck-on)")][0]; if (nx) nx.scrollIntoView({ behavior: "smooth", block: "center" }); } }
 });
 
 // =====================================================================
