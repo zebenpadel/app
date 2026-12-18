@@ -3242,8 +3242,11 @@ document.addEventListener("click", async (e) => {
 .ex-ck{grid-column:1/-1;justify-self:start;margin-top:10px;border:2px solid var(--line);background:transparent;color:var(--fg);border-radius:999px;padding:8px 16px;font:800 14px var(--body);cursor:pointer;min-height:40px}
 .ex.ck-on{background:color-mix(in srgb,var(--pelota) 18%,transparent)}.ex.ck-on .n::before{content:"✓ ";color:var(--ball-deep)}
 .ex-ck.ro{cursor:default;display:inline-block}.ex-ck.ro.off{color:var(--muted);border-style:dashed}
-.ex.ck-on .ex-ck{background:var(--ball-deep);border-color:var(--ball-deep);color:#fff}
-.ck-count{margin-top:6px;font:700 13px var(--body);color:var(--muted)}.ck-count.all{color:var(--ball-deep)}
+.ex.ck-on .ex-ck:not(.alt){background:var(--ball-deep);border-color:var(--ball-deep);color:#fff}
+.ck-count{margin-top:6px;font:700 13px var(--body);color:var(--muted)}.ck-count.all{color:var(--ball-deep)}.ck-count.warn{color:var(--danger)}
+.ck-opts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.ck-opts .ex-ck{margin-top:0;padding:8px 12px;font-size:13px}.ex-ck.alt{font-weight:700;border-style:dashed}.ck-q{font:800 14px var(--body)}
+.ex.ck-a{background:color-mix(in srgb,#f5a623 16%,transparent)}.ex.ck-a .n::before{content:"≈ ";color:#b8730a}.ex.ck-a .ex-ck:not(.alt){background:#b8730a;border-color:#b8730a;color:#fff}
+.ex.ck-x{background:color-mix(in srgb,var(--danger) 10%,transparent)}.ex.ck-x .n::before{content:"✗ ";color:var(--danger)}.ex.ck-x .ex-ck:not(.alt){background:var(--danger);border-color:var(--danger);color:#fff}
 .pulse{animation:ckp 1s ease-in-out 3}@keyframes ckp{50%{transform:scale(1.05)}}
 .ex-tools{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.ex-tools .vid-edit{margin-left:0}
 .ex-note{grid-column:1/-1;margin-top:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--pelota) 35%,var(--surface));border-left:4px solid var(--pelota);font-size:14px;color:var(--fg)}
@@ -3477,34 +3480,46 @@ function compWeekHTML(who, other, wp, week, rowF, progCard) {
 const CK_KEY = "zeben-ck";
 const ckLoad = () => { try { return JSON.parse(localStorage.getItem(CK_KEY) || "{}") || {}; } catch (_) { return {}; } };
 let CK = ckLoad(), ckMerged = null, ckTimer = null, ckFetched = {};
+// Estado de cada ejercicio: 1 = hecho · "a" = adaptado · "x:motivo" = no pudo. En la ficha va en la clave (id#estado) para que el valor sea siempre 1.
+const CK_WHY = { dolor: "dolor o molestia", material: "sin material", tiempo: "sin tiempo" };
+const ckParse = (o) => { const r = {}; Object.keys(o || {}).forEach((k) => { const i = k.lastIndexOf("#"); if (i > 0) r[k.slice(0, i)] = k.slice(i + 1); else if (o[k]) r[k] = o[k] === 1 || o[k] === true ? 1 : o[k]; }); return r; };
+const ckLabel = (v, ro) => v === 1 ? "✓ Hecho" : v === "a" ? "≈ Adaptado" : String(v).startsWith("x") ? `✗ ${ro ? "No pudo" : "No pude"}${CK_WHY[String(v).slice(2)] ? " · " + CK_WHY[String(v).slice(2)] : ""}` : "";
+const ckCls = (v) => v === "a" ? "ck-a" : String(v || "").startsWith("x") ? "ck-x" : "";
 function ckSave() {
   try { const ks = Object.keys(CK); if (ks.length > 600) ks.slice(0, ks.length - 600).forEach((k) => delete CK[k]); localStorage.setItem(CK_KEY, JSON.stringify(CK)); } catch (_) {}
   if (!me || me.is_admin) return;   // el entrenador prueba en su móvil; lo del atleta se sube a su ficha
   clearTimeout(ckTimer);
   ckTimer = setTimeout(() => {
     const mine = Object.keys(CK).filter((k) => k.startsWith(me.id + "|")).slice(-250), out = {};
-    mine.forEach((k) => (out[k] = 1));
+    mine.forEach((k) => (out[k + (CK[k] === 1 ? "" : "#" + CK[k])] = 1));
     rpc("save_ex_checks", { p_data: out }).then(() => { me.ex_checks = out; }).catch(() => {});
   }, 1200);
 }
 function ckCount(art) {
   const rows = [...art.querySelectorAll(".ex[data-ckid]")], n = rows.filter((x) => x.classList.contains("ck-on")).length;
+  const na = rows.filter((x) => x.classList.contains("ck-a")).length, nx = rows.filter((x) => x.classList.contains("ck-x")).length, ro = !!art.dataset.ckro;
   const c = art.querySelector(".ck-count");
-  if (c) { c.textContent = `${art.dataset.ckro ? art.dataset.ckro + ": " : ""}${n}/${rows.length} ejercicios hechos`; c.classList.toggle("all", n === rows.length && n > 0); }
-  return [n, rows.length];
+  if (c) { c.textContent = `${ro ? art.dataset.ckro + ": " : ""}${n}/${rows.length} ${na || nx ? "marcados" : "ejercicios hechos"}${na ? ` · ${na} adaptado${na > 1 ? "s" : ""}` : ""}${nx ? ` · ${nx} sin poder hacer` : ""}`; c.classList.toggle("all", n === rows.length && n > 0); c.classList.toggle("warn", nx > 0); }
+  return [n, rows.length, n - nx];
+}
+function ckPaint(row, v, ro) {
+  row.classList.toggle("ck-on", !!v); row.classList.remove("ck-a", "ck-x"); if (ckCls(v)) row.classList.add(ckCls(v));
+  row.querySelectorAll(".ex-ck,.ck-opts").forEach((x) => x.remove());
+  if (ro) return row.insertAdjacentHTML("beforeend", v ? `<span class="ex-ck ro">${ckLabel(v, true)}</span>` : `<span class="ex-ck ro off">Sin marcar</span>`);
+  row.insertAdjacentHTML("beforeend", v ? `<button type="button" class="ex-ck" data-exck="0" aria-pressed="true" aria-label="${ckLabel(v)}. Toca para desmarcar">${ckLabel(v)}</button>`
+    : `<div class="ck-opts"><button type="button" class="ex-ck" data-exck="1" aria-pressed="false">Marcar hecho</button><button type="button" class="ex-ck alt" data-exck="a">≈ Adaptado</button><button type="button" class="ex-ck alt" data-exck="x">✗ No pude</button></div>`);
 }
 function exChecks() {
-  if (me && !me.is_admin && me.ex_checks && ckMerged !== me.id) { ckMerged = me.id; if (typeof me.ex_checks === "object") Object.keys(me.ex_checks).forEach((k) => (CK[k] = 1)); }
+  if (me && !me.is_admin && me.ex_checks && ckMerged !== me.id) { ckMerged = me.id; if (typeof me.ex_checks === "object") { const p = ckParse(me.ex_checks); Object.keys(p).forEach((k) => (CK[k] = p[k])); } }
   document.querySelectorAll("article.day[data-ck]").forEach((art) => {
     const base = art.dataset.ck, ro = !!art.dataset.ckro, seen = {};
-    const src = ro ? ((viewAs && viewAs.ex_checks) || {}) : CK;
+    const src = ro ? ckParse((viewAs && viewAs.ex_checks) || {}) : CK;
     const rows = [...art.querySelectorAll(".ex")].filter((x) => x.querySelector(".n") && !x.classList.contains("gone"));
     if (!rows.length) return;
     rows.forEach((row) => {
       const name = row.querySelector(".n").textContent.trim(); seen[name] = (seen[name] || 0) + 1;
-      const id = `${base}|${name}|${seen[name]}`, on = !!src[id];
-      row.dataset.ckid = id; row.classList.toggle("ck-on", on);
-      row.insertAdjacentHTML("beforeend", ro ? (on ? `<span class="ex-ck ro">✓ Hecho</span>` : `<span class="ex-ck ro off">Sin marcar</span>`) : `<button type="button" class="ex-ck" data-exck="1" aria-pressed="${on}">${on ? "✓ Hecho" : "Marcar hecho"}</button>`);
+      const id = `${base}|${name}|${seen[name]}`;
+      row.dataset.ckid = id; ckPaint(row, src[id] || 0, ro);
     });
     const head = art.querySelector(".day-head > div");
     if (head) head.insertAdjacentHTML("beforeend", `<div class="ck-count" aria-live="polite"></div>`);
@@ -3523,14 +3538,23 @@ function exChecks() {
   }
 }
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-exck]"); if (!b) return;
+  const b = e.target.closest("[data-exck],[data-ckwhy]"); if (!b) return;
   const row = b.closest(".ex"), art = b.closest("article.day"), id = row?.dataset.ckid; if (!id) return;
-  const on = !CK[id]; if (on) CK[id] = 1; else delete CK[id]; ckSave();
-  row.classList.toggle("ck-on", on); b.setAttribute("aria-pressed", on); b.textContent = on ? "✓ Hecho" : "Marcar hecho";
-  const [n, t] = ckCount(art);
-  if (on && n === t) { const d = art.querySelector("[data-done]"); if (d && d.getAttribute("aria-pressed") !== "true") { toast("¡Todos los ejercicios hechos! Sesión completada ✓"); d.click(); } }
-  else { const w = document.querySelector('.wk[data-dow][aria-pressed="true"] small'); if (w && !/hecho/.test(w.textContent)) w.textContent = n ? "a medias" : "entreno";
-    if (on) { const nx = [...art.querySelectorAll(".ex[data-ckid]:not(.ck-on)")][0]; if (nx) nx.scrollIntoView({ behavior: "smooth", block: "center" }); } }
+  const k = b.dataset.exck;
+  if (k === "x") {   // No pude: elige el motivo
+    const o = row.querySelector(".ck-opts"); if (!o) return;
+    o.innerHTML = `<span class="ck-q">¿Por qué?</span>${Object.keys(CK_WHY).map((w) => `<button type="button" class="ex-ck alt" data-ckwhy="${w}">${CK_WHY[w][0].toUpperCase() + CK_WHY[w].slice(1)}</button>`).join("")}<button type="button" class="ex-ck alt" data-ckwhy="back" aria-label="Volver">✕</button>`;
+    return;
+  }
+  let v = b.dataset.ckwhy ? (b.dataset.ckwhy === "back" ? null : "x:" + b.dataset.ckwhy) : k === "0" ? 0 : k === "a" ? "a" : 1;
+  if (v === null) return ckPaint(row, 0, false);
+  if (v) CK[id] = v; else delete CK[id]; ckSave();
+  ckPaint(row, v, false);
+  const [n, t, real] = ckCount(art);
+  const w = document.querySelector('.wk[data-dow][aria-pressed="true"] small');
+  if (v && n === t) { if (w && !/hecho/.test(w.textContent)) w.textContent = "a medias"; const d = art.querySelector("[data-done]"); if (real > 0 && d && d.getAttribute("aria-pressed") !== "true") { toast("¡Sesión terminada! Marcada como hecha ✓"); d.click(); } }
+  else { if (w && !/hecho/.test(w.textContent)) w.textContent = n ? "a medias" : "entreno";
+    if (v) { const nx = [...art.querySelectorAll(".ex[data-ckid]:not(.ck-on)")][0]; if (nx) nx.scrollIntoView({ behavior: "smooth", block: "center" }); } }
 });
 
 // =====================================================================
