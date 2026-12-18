@@ -602,6 +602,8 @@ function personalFor(a, prog) {
   if (Number.isInteger(cu.sets)) { out.sets = cu.sets; out.notes = out.notes.filter((x) => !/serie/.test(x)); if (cu.sets) out.notes.push(`Tu entrenador ha ajustado las series: ${cu.sets > 0 ? "+" : ""}${cu.sets} por ejercicio.`); }
   out.zones = auto && a.has_injury ? (a.injury_zones || []).filter((z) => INJ_RULES[z]) : [];
   if (out.zones.length) out.notes.push(`Lesión (${out.zones.map((z) => ZONES[z].toLowerCase()).join(", ")}): los ejercicios que cargan esa zona están cambiados por alternativas seguras.`);
+  const hm = a.week_plan?.home; out.home = hm && hm.on && ![6, 7].includes(+prog) ? (Array.isArray(hm.eq) ? hm.eq : []) : null;
+  if (out.home) out.notes.push(`Entreno en casa · ${out.home.length ? "material: " + out.home.map((k) => EQ[k]?.toLowerCase()).filter(Boolean).join(", ") : "sin material"}. Los ejercicios que necesitan otra cosa están cambiados por otros del mismo movimiento.`);
   out.prog = prog;
   return out;
 }
@@ -634,7 +636,7 @@ function noImpact(e, prog) {
   const m = NOIMP.find(([re]) => re.test(n));
   return m ? [m[1], m[2], e[2], m[3]] : null;
 }
-function personalEx(pz, dayKey, v, i, e, used) {
+function personalEx0(pz, dayKey, v, i, e, used) {
   const sw = pz.swaps[`${dayKey}|${v}|${i}`];
   if (sw?.skip) return null;
   if (sw?.n) return { e: [sw.n, sw.c || "", e[2], sw.v || sw.n], tag: "Cambiado por tu entrenador" };
@@ -649,6 +651,75 @@ function personalEx(pz, dayKey, v, i, e, used) {
   }
   return { e, tag: "" };
 }
+function personalEx(pz, dayKey, v, i, e, used) {
+  const r = personalEx0(pz, dayKey, v, i, e, used);
+  if (!r || !pz.home || r.tag === "Cambiado por tu entrenador") return r;
+  const h = homeAdapt(r.e, pz.home, i + String(dayKey).length, used, pz.prog);
+  if (!h) { if (used) used.add(plain(r.e[0])); return r; }
+  return { e: h, tag: (r.tag ? r.tag.replace(/ · antes: .*/, "") + " · " : "") + `Adaptado a tu material · antes: ${r.tag.includes("antes:") ? r.tag.split("antes: ")[1] : e[0]}` };
+}
+// =====================================================================
+//  ENTRENO EN CASA: el atleta marca su material (week_plan.home = { on, eq: [...] }) y los ejercicios
+//  que necesitan otra cosa se cambian por otros del mismo movimiento que sí puede hacer.
+// =====================================================================
+const EQ = { m: "Mancuernas", k: "Kettlebell (pesa rusa)", b: "Gomas elásticas", d: "Barra de dominadas", t: "TRX o anillas", x: "Barra y discos", c: "Comba", e: "Bici estática, cinta o elíptica" };
+const EQ_RULES = [
+  [/polea|maquina|prensa|meadows|remo sentado|remo en t\b|con peso\b|(?<!dominadas? o )jalon|smith|multipower|hack|trineo|sled|skierg|ergometro|assault|bici de aire|landmine|trap bar|pec deck|contractor|curl femoral|extension de cuadriceps|rueda abdominal|ghd|hiperextension|cajon|yoke|neumatico|saco|piedra|atlas|log |tronco|face pull(?!.*banda)|pallof(?!.*banda)|lenador(?!.*banda)|jalon explosivo|balon medicinal|wall ball/, "G"],
+  [/con barra\b|barra ligera|press banca|sentadilla (trasera|frontal)(?!.*(mancuerna|kettlebell))|peso muerto(?!.*(mancuerna|kettlebell|una pierna|isometric|banda|mochila))|remo (con barra|pendlay|inclinado con barra)|push press(?!.*mancuerna)|thruster(?!.*mancuerna)|cargada(?!.*mancuerna)|good morning|buenos dias(?!.*(banda|peso corporal))|hip thrust(?!.*(mancuerna|una pierna|banda|isometric|peso corporal|sofa|mochila))|press militar(?!.*(mancuerna|banda))|arrancada|discos?\b/, "x"],
+  [/safety bar|belt squat|tobillera|remo alto con cuerda|curl predicador|remo seal|banco inclinado/, "G"],
+  [/press arnold|press de hombro(?!.*(banda|mochila|kettlebell))|curl (martillo|concentrado|arana|21|zottman)|pajaros(?!.*banda)/, "m"], [/carry(?!.*mochila)/, "m|k"],
+  [/mancuerna/, "m"], [/kettlebell|pesa rusa/, "k"], [/banda|goma elastica/, "b"], [/dominada|colgad|barra fija|remo invertido(?!.*mesa)/, "d"],
+  [/trx|anillas/, "t"], [/comba|saltar a la cuerda/, "c"], [/bici|eliptica|cinta de correr/, "e"], [/farmer/, "m|k"], [/^kettlebell swing|swing/, "m|k"],
+];
+const eqNeeds = (name) => { const n = plain(name); return EQ_RULES.filter(([re]) => re.test(n)).map(([, t]) => t); };
+const eqOk = (name, eq, cue = "") => eqNeeds(name + " · " + cue).every((t) => t !== "G" && t.split("|").some((x) => eq.includes(x)));
+// Movimiento → familia de casa con la que buscar alternativas
+const EQ_PROBE = [[/gemelo|talones/, "gemelo"], [/sentadilla|prensa|hack|thruster|wall ball/, "sentadilla goblet"], [/peso muerto|buenos dias|good morning|rumano|swing|cargada|arrancada/, "peso muerto"],
+  [/hip thrust|puente/, "hip thrust"], [/zancada|bulgara|step-up|split|sentadilla dividida/, "zancada atras"], [/gemelo|talones/, "gemelo"],
+  [/press banca|press de pecho|aperturas|fondos|flexion|pec/, "flexiones"], [/press militar|press de hombro|push press|elevacion(es)? lateral|arnold/, "press de hombro"],
+  [/jalon|dominada|pullover/, "jalon"], [/remo(?! ergometro)|face pull/, "remo con banda"], [/curl(?! femoral| nordico)|biceps/, "curl de biceps"],
+  [/bici|eliptica|cinta|ergometro|skierg|assault|bici de aire|comba/, "bici estatica"]];
+const HX2 = (n, c, ...rest) => ({ n, c });
+const EQ_FB = [
+  [/gemelo|talones/, [HX2("Elevación de gemelos a una pierna en un escalón", "Sube alto y baja lento."), HX2("Elevación de gemelos con mochila", "Mochila cargada a la espalda, sube alto.")]],
+  [/pallof|lenador|rotacion|antirrotacion|polea|landmine|rueda abdominal|jalon explosivo|lanzamiento|slam/, [HX2("Press Pallof con banda", "Brazos estirados, que la banda no te gire."), HX2("Leñador con banda", "De arriba a la cadera contraria, gira el tronco."), HX2("Plancha con toque de hombros", "Sin mover la cadera."), HX2("Dead bug", "Zona lumbar pegada al suelo.")]],
+  [/swing|cargada|arrancada|snatch|clean/, [HX2("Kettlebell swing", "Cadera explosiva, brazos relajados."), HX2("Swing con mancuerna", "Mancuerna con las dos manos, empuja con la cadera."), HX2("Salto desde sentadilla", "Salta alto y aterriza suave.")]],
+  [/farmer|carry|trineo|sled|yoke|saco|arrastre|empuje/, [HX2("Farmer's carry con mancuernas", "Pasos cortos, hombros atrás."), HX2("Farmer's carry con kettlebell", "Agarre fuerte, tronco recto."), HX2("Carry con mochila cargada", "Mochila con libros o botellas, camina erguido."), HX2("Empuje isométrico contra la pared", "Cuerpo inclinado, empuja la pared con todo 10–15 s.")]],
+  [/cajon|salto|jump/, [HX2("Salto vertical", "Salta alto y aterriza suave y en silencio."), HX2("Salto desde sentadilla", "Baja, salta y amortigua."), HX2("Step-up a una silla estable", "Sube con todo el pie apoyado y baja despacio.")]],
+  [/triceps|press frances|fondos/, [HX2("Extensión de tríceps con mancuerna", "Codos quietos, estira del todo."), HX2("Extensión de tríceps con banda", "Codos pegados, estira del todo."), HX2("Fondos en una silla", "Codos atrás, baja controlando.")]],
+  [/extension de cuadriceps|cuadriceps/, [HX2("Sentadilla isométrica en pared", "Rodillas a 90°, empuja el suelo."), HX2("Sissy squat con apoyo", "Agárrate a una puerta, rodillas adelante y baja despacio.")]],
+  [/curl femoral|isquio|nordico/, [HX2("Curl nórdico con los pies bajo el sofá", "Baja lo más lento que puedas y ayúdate con las manos."), HX2("Curl de isquios deslizando con toalla", "Tumbado, cadera arriba, lleva los talones hacia ti.")]],
+  [/bici|eliptica|cinta|ergometro|skierg|assault|bici de aire/, [HX2("Comba", "Saltos cortos y ritmo constante."), HX2("Skipping en el sitio", "Rodillas arriba, ritmo constante."), HX2("Jumping jacks", "Ritmo constante, aterriza suave."), HX2("Burpees", "A ritmo que puedas mantener.")]],
+  [/dominada|jalon|remo/, [HX2("Remo invertido bajo una mesa", "Mesa firme: tira del pecho hacia el borde."), HX2("Remo con mochila cargada", "Inclínate, tira de la mochila hacia la cadera.")]],
+  [/press|pecho|banca|flexion/, [HX2("Flexiones", "Cuerpo en bloque, pecho al suelo."), HX2("Flexiones con pies elevados", "Pies en una silla, cuerpo recto.")]],
+  [/sentadilla|prensa|thruster/, [HX2("Sentadilla con mochila cargada", "Mochila delante del pecho, baja controlando."), HX2("Sentadilla búlgara en el sofá", "Pie de atrás en el sofá, baja recto."), HX2("Sentadilla con pausa", "2 s abajo y sube fuerte.")]],
+  [/peso muerto|hip thrust|rumano|buenos dias|good morning/, [HX2("Peso muerto rumano a una pierna", "Cadera atrás, espalda recta."), HX2("Hip thrust a una pierna en el sofá", "Espalda en el sofá, pausa arriba.")]],
+  [/hombro|militar|push press/, [HX2("Flexiones pica", "Cadera alta, cabeza hacia el suelo entre las manos."), HX2("Press de hombro con mochila", "Mochila agarrada por los lados, empuja arriba.")]],
+  [/curl|biceps/, [HX2("Curl con mochila cargada", "Codos pegados, sube y baja lento.")]],
+  [/gemelo/, [HX2("Elevación de gemelos a una pierna en un escalón", "Sube alto y baja lento.")]],
+];
+function homeCands(name, eq, prog) {
+  const n = plain(baseName(name)), out = [], seen = new Set([n]);
+  const add = (arr) => (arr || []).forEach((x) => { const k = plain(x.n); if (!seen.has(k) && eqOk(x.n, eq, x.c) && !(prog === 5 && x.no5)) { seen.add(k); out.push(x); } });
+  const f = famOf(name, prog), pr = EQ_PROBE.find(([re]) => re.test(n)), fb = EQ_FB.find(([re]) => re.test(n));
+  const h = pr && famOf(pr[1], 3), g = pr && famOf(pr[1], 4), cardio = /bici|eliptica|cinta|ergometro|skierg|assault|bici de aire|wall ball/.test(n);
+  if (cardio && fb) add(fb[1]);
+  if (h) add([...h.pool, ...(h.more || [])]);
+  if (fb) add(fb[1]);
+  if (f) add([...f.pool, ...(f.more || [])]);
+  if (g) add([...g.pool, ...(g.more || [])]);
+  // primero los que usan su material (más carga), luego los de peso corporal
+  const ld = (x) => eqNeeds(x.n + " · " + (x.c || "")).length;
+  return [...out.filter(ld), ...out.filter((x) => !ld(x))];
+}
+function homeAdapt(e, eq, seed, used, prog) {
+  if ([6, 7].includes(prog) || e[2] === "sec" || eqOk(e[0], eq, e[1])) return null;
+  const all = homeCands(e[0], eq, prog), free = all.filter((x) => !used || !used.has(plain(x.n)));
+  const list = free.length ? free : all; if (!list.length) return [e[0], `⚠️ Necesita material que no tienes: díselo a tu entrenador. ${e[1] || ""}`, e[2], e[3]];
+  const ld = (x) => eqNeeds(x.n + " · " + (x.c || "")).length, top = list.filter(ld).length ? list.filter(ld) : list;
+  const pick = top[seed % Math.min(top.length, 4)]; if (used) used.add(plain(pick.n));
+  return [pick.n, (pick.c || e[1] || "") + (ld(pick) ? "" : " Si te resulta fácil: más repeticiones o baja en 3 s."), e[2], pick.n];
+}
 // Series y repeticiones con los ajustes (series ±, intensidad moderada)
 function personalDose(pz, dose) {
   let [main, extra] = String(dose).split(" · ");
@@ -660,6 +731,7 @@ function personalDose(pz, dose) {
 function finisherHTML(pz) {
   if (!pz.fin) return "";
   const soft = (pz.zones || []).some((z) => z === "rodilla" || z === "tobillo") || pz.prog === 5;
+  if (pz.home && !pz.home.includes("e")) return `<div class="sec">Final quemagrasa · 8–10 min</div><div class="ex"><span class="n">${soft ? "Intervalos suaves en casa" : "Intervalos en casa"}</span><span class="rx">8–10 min</span><span class="cue">${soft ? "1 min de marcha rápida en el sitio o subir y bajar un escalón, 1 min suave." : `30 s fuerte y 30 s suave: ${pz.home.includes("c") ? "comba, " : ""}skipping, jumping jacks o burpees. Termina con 2 minutos suaves.`}</span>${vid("hiit en casa sin material")}</div>`;
   return `<div class="sec">Final quemagrasa · 8–10 min</div><div class="ex"><span class="n">${soft ? "Bici o elíptica en intervalos" : "Intervalos en bici, remo o cuesta"}</span><span class="rx">8–10 min</span><span class="cue">${pz.prog === 5 ? "Ritmo cómodo: 1 min algo más rápido y 1 min suave." : "30 s fuerte y 30 s suave. Termina con 2 minutos suaves."}</span>${vid("intervalos bicicleta estática")}</div>`;
 }
 
@@ -1902,12 +1974,21 @@ function athleteFields(a, levels, progId = 1) {
     <label class="field full"><span class="label">Objetivo final</span><select id="f-objetivo"><option value="">Elige tu objetivo…</option>${GOALS.map((g) => `<option ${a.goal === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></label>
     <label class="field full"><span class="label">Cuéntalo con tus palabras (opcional)</span><input id="f-objetivo-txt" value="${esc(a.goal_detail ?? "")}" maxlength="300" placeholder="Ej.: bajar 5 kg antes del verano, ganar el torneo de mi club…"></label>
     ${weekFields(a, padel)}
+    ${[6, 7].includes(+progId) ? "" : homeFields(a)}
     <label class="field full"><span class="label">¿Tienes alguna lesión, dolor o patología?</span><select id="f-lesion"><option value="">Elige…</option><option value="no" ${a.has_injury === false ? "selected" : ""}>No</option><option value="si" ${a.has_injury ? "selected" : ""}>Sí</option></select></label>
     <label class="field full" id="f-lesion-box" ${a.has_injury ? "" : "hidden"}><span class="label">¿Cuál? Desde cuándo y si te sigue molestando</span><input id="f-lesiones" value="${esc(a.injuries ?? "")}" maxlength="400" placeholder="Ej.: tendinitis rotuliana derecha desde 2024, hipertensión, asma…">
       <span class="label" style="margin-top:10px;display:block">¿Qué zona? Marca todas las que te molesten</span>
       <span class="pick" style="margin-top:6px">${Object.entries(ZONES).map(([k, n]) => `<label class="pick-i"><input type="checkbox" class="f-zona" value="${k}" ${(a.injury_zones || []).includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("")}</span></label>
     <label class="field full"><span class="label">Otras notas</span><input id="f-notas" value="${esc(a.notes ?? "")}" maxlength="300"></label>
   </div>`;
+}
+// Dónde entrena: gimnasio o casa, y con qué material (se guarda en week_plan.home)
+function homeFields(a) {
+  const hm = a.week_plan?.home || {}, on = !!hm.on, eq = Array.isArray(hm.eq) ? hm.eq : [];
+  return `<label class="field full"><span class="label">¿Dónde vas a entrenar?</span><select id="f-lugar"><option value="gym" ${on ? "" : "selected"}>En el gimnasio</option><option value="casa" ${on ? "selected" : ""}>En casa</option></select></label>
+    <div class="field full" id="f-lugar-box" ${on ? "" : "hidden"}><span class="label">¿Qué material tienes en casa? Marca todo lo que tengas</span>
+      <span class="pick" style="margin-top:6px">${Object.entries(EQ).map(([k, n]) => `<label class="pick-i"><input type="checkbox" class="f-eq" value="${k}" ${eq.includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("")}</span>
+      <span class="muted" style="display:block;font-size:13px;margin-top:8px">Si no marcas nada, el plan será sin material (peso corporal, una silla y una mochila). Los ejercicios que necesitan otra cosa se cambian solos por otros del mismo movimiento.</span></div>`;
 }
 // Disponibilidad semanal: días de físico y, en pádel, días de pista
 function weekFields(a, padel) {
@@ -2007,9 +2088,12 @@ function weekHealth() {
 function weekPlanOut(prev) {
   const w = readWeek(), weeks = pruneWeeks(prev?.weeks);
   if (Object.keys(weeks).length) w.weeks = weeks;
-  return Object.keys(w.fis).length || Object.keys(w.pad).length || w.run || w.weeks ? w : null;
+  const lg = $("#f-lugar");
+  if (lg) { if (lg.value === "casa") w.home = { on: true, eq: [...document.querySelectorAll(".f-eq:checked")].map((x) => x.value) }; }
+  else if (prev?.home) w.home = prev.home;
+  return Object.keys(w.fis).length || Object.keys(w.pad).length || w.run || w.weeks || w.home ? w : null;
 }
-document.addEventListener("change", (e) => { if (e.target.id === "f-lesion") { const b = $("#f-lesion-box"); if (b) b.hidden = e.target.value !== "si"; } if (e.target.id === "f-padel") { const b = $("#f-padel-box"); if (b) b.hidden = !(+e.target.value > 0); } });
+document.addEventListener("change", (e) => { if (e.target.id === "f-lesion") { const b = $("#f-lesion-box"); if (b) b.hidden = e.target.value !== "si"; } if (e.target.id === "f-lugar") { const b = $("#f-lugar-box"); if (b) b.hidden = e.target.value !== "casa"; } if (e.target.id === "f-padel") { const b = $("#f-padel-box"); if (b) b.hidden = !(+e.target.value > 0); } });
 function readFields() {
   return { p_name: $("#f-nombre").value.replace(/[<>]/g, "").trim(), p_level: $("#f-nivel").value, p_side: $("#f-lado").value,
     p_age: numOrNull("#f-edad"), p_height: numOrNull("#f-altura"), p_weight: numOrNull("#f-peso"), p_notes: $("#f-notas").value.replace(/[<>]/g, "").trim() };
@@ -2274,7 +2358,7 @@ async function saveMyWeek(reset) {
   const base = who.week_plan || {}, weeks = { ...(base.weeks || {}) }, mon = mondayISO(wkOff);
   if (!reset && $("#f-comp")?.checked && !document.querySelector(".f-cdia:checked")) throw new Error("Marca qué días compites");
   if (reset) delete weeks[mon]; else weeks[mon] = readWeek();
-  const plan = { fis: base.fis || {}, pad: base.pad || {} }; if (base.run) plan.run = base.run; const pw = pruneWeeks(weeks); if (Object.keys(pw).length) plan.weeks = pw;
+  const plan = { fis: base.fis || {}, pad: base.pad || {} }; if (base.run) plan.run = base.run; if (base.home) plan.home = base.home; const pw = pruneWeeks(weeks); if (Object.keys(pw).length) plan.weeks = pw;
   await rpc("save_week_plan", { p_user: who.id, p_plan: plan });
   who.week_plan = plan; const al = athletes.find((x) => x.id === who.id); if (al) al.week_plan = plan; wkEdit = false; wkCompOpen = false; toast(reset ? "Vuelve a la semana habitual" : wkOff ? "Semana que viene guardada" : "Semana guardada"); renderPlan();
 }
@@ -3576,6 +3660,11 @@ function swapPool(name) {
 }
 function swapOptions(name) {
   name = baseName(name);
+  const hm = curWho?.week_plan?.home;
+  if (hm?.on && ![6, 7].includes(planProg)) {   // entrena en casa: solo lo que puede hacer con su material
+    const eq = Array.isArray(hm.eq) ? hm.eq : [], seen = new Set([plain(name)]);
+    return [...homeCands(name, eq, planProg), ...swapPool(name).filter((x) => eqOk(x.n, eq, x.c))].filter((x) => { const k = plain(x.n); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 24);
+  }
   const pool = swapPool(name); if (!pool.length) return [];
   return pool.filter((x) => plain(x.n) !== plain(name) && !(planProg === 5 && x.no5) && !(planProg === 1 && /(salto|caida).*cajon/.test(plain(x.n)))).slice(0, 24);
 }
