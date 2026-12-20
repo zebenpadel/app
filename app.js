@@ -1740,6 +1740,24 @@ function renderPlanCore() {
   const dowOf = (d) => dowOfS(d, sch);
   const LV = P.levels; let level = Math.max(0, LV.indexOf(who.level));
   const VAR = (w) => "ABC"[(w - 1) % 3];
+  // Solo el entrenador: qué le tocó en cada hueco de esta sesión la semana anterior (para no repetir)
+  const prevSession = (d) => {
+    let pw = week - 1, lap = planLap; if (pw < 1) { if (lap > 0) { pw = 8; lap--; } else return null; }
+    const V = VAR(pw), arr = d.ex?.[V]; if (!arr) return null;
+    const sv = planLap; planLap = lap;
+    try { const u = new Set(), uw = new Set(); return arr.map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, V, i, weekEx(d, pw, V, i, e0, planProg, uw), u); if (!r || r.e[2] === "sec") return null; const ms = mySwapOf(who, r.e[0]); return ms?.n || r.e[0]; }); }
+    catch (_) { return null; } finally { planLap = sv; }
+  };
+  // El de la semana pasada con el mismo movimiento (misma familia); si era el mismo ejercicio, «se repite»
+  const prevMatch = (list, name) => {
+    if (!list) return null; const L = list.filter(Boolean), n = plain(name);
+    const f = famOf(name, planProg), pr0 = EQ_PROBE.some(([re]) => re.test(n));
+    if (!f && !pr0) return null;   // fijo del plan (carrera, técnica…): no se compara
+    if (L.some((x) => plain(x) === n)) return name;
+    if (f) { const m = L.find((x) => famOf(x, planProg) === f); if (m) return m; }
+    const pr = EQ_PROBE.find(([re]) => re.test(n)); if (pr) { const m = L.find((x) => { const q = EQ_PROBE.find(([re]) => re.test(plain(x))); return q && q[1] === pr[1]; }); if (m) return m; }
+    return null;
+  };
   const phaseOf = (w) => P.phases.findIndex((p) => p.weeks.includes(w));
   week = Math.min(8, Math.max(1, +week || 1));
   const p = phaseOf(week);
@@ -1810,13 +1828,13 @@ function renderPlanCore() {
       ${d.matchWarn ? `<div class="banner" style="margin:10px 16px 0;border-left:4px solid var(--danger)"><b>Partido intenso ${d.matchWarn}.</b> Haz esta sesión suave: quita 1 serie a cada ejercicio y no llegues al fallo.</div>` : d.moved ? `<div class="banner" style="margin:10px 16px 0">Sesión cambiada de día para que llegues fresco a tu partido intenso.</div>` : ""}
       ${planProg === 1 ? isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key), true) : ""}
       ${planProg === 1 && d.key === "fuerza" ? activHTML(pz, week) + `<div class="sec">Fuerza</div>` : ""}
-      ${((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }, ix, arr) => { let [main, extra] = doseAt(i);
+      ${((prevEx) => ((u, uw) => d.ex[VAR(week)].map((e0, i) => { const r = personalEx(pz, d.swapKey || d.key, VAR(week), i, weekEx(d, week, VAR(week), i, e0, planProg, uw), u); return r && { ...r, i }; }))(new Set(), new Set()).filter(Boolean).map(({ e: e1, tag: t1, i }, ix, arr) => { let [main, extra] = doseAt(i);
         const nO = arr.slice(0, ix + 1).filter((x) => plain(x.e[0]) === plain(e1[0])).length, ok = nO > 1 ? `${e1[0]} (${nO}.º)` : e1[0];   // 2.º igual en la sesión: clave aparte
         const ms = e1[2] !== "sec" ? mySwapOf(who, ok) : null;
         if (ms?.d) { main = ms.d; extra = ""; }   // series y cantidad que puso el entrenador al cambiarlo
         const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : ms?.d && !other ? [t1, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${vid(e[3], e[0])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join("")}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${((pv) => pv ? `<span class="ex-prev${plain(pv) === plain(e[0]) ? " rep" : ""}">↩ Semana pasada: ${esc(pv)}${plain(pv) === plain(e[0]) ? " · se repite" : ""}</span>` : "")(prevMatch(prevEx, e[0]))}${vid(e[3], e[0])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join(""))(me.is_admin && other && !addonRender && !d.isRun && d.key !== runKey ? prevSession(d) : null)}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
@@ -3328,6 +3346,7 @@ document.addEventListener("click", async (e) => {
 .ex-ck.ro{cursor:default;display:inline-block}.ex-ck.ro.off{color:var(--muted);border-style:dashed}
 .ex.ck-on .ex-ck:not(.alt){background:var(--ball-deep);border-color:var(--ball-deep);color:#fff}
 .ck-count{margin-top:6px;font:700 13px var(--body);color:var(--muted)}.ck-count.all{color:var(--ball-deep)}.ck-count.warn{color:var(--danger)}
+.ex-prev{grid-column:1/-1;font:600 12px var(--body);color:var(--muted);margin-top:4px;opacity:.85}.ex-prev.rep{color:var(--danger);opacity:1}
 .ck-opts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.ck-opts .ex-ck{margin-top:0;padding:8px 12px;font-size:13px}.ex-ck.alt{font-weight:700;border-style:dashed}.ck-q{font:800 14px var(--body)}
 .ex.ck-a{background:color-mix(in srgb,#f5a623 16%,transparent)}.ex.ck-a .n::before{content:"≈ ";color:#b8730a}.ex.ck-a .ex-ck:not(.alt){background:#b8730a;border-color:#b8730a;color:#fff}
 .ex.ck-x{background:color-mix(in srgb,var(--danger) 10%,transparent)}.ex.ck-x .n::before{content:"✗ ";color:var(--danger)}.ex.ck-x .ex-ck:not(.alt){background:var(--danger);border-color:var(--danger);color:#fff}
