@@ -1756,12 +1756,11 @@ function renderPlanCore() {
   const prevMatch = (list, name, i) => {
     if (!list || !list.length) return null; const L = list.filter(Boolean), n = plain(name);
     if (list.run) { const pv = list[i]; return pv && plain(pv) !== n ? pv : null; }   // carrera: solo si cambió
-    const f = famOf(name, planProg), pr0 = EQ_PROBE.some(([re]) => re.test(n));
-    if (!f && !pr0) return null;   // fijo del plan (carrera, técnica…): no se compara
+    const f = famOf(name, planProg);
     if (L.some((x) => plain(x) === n)) return name;
     if (f) { const m = L.find((x) => famOf(x, planProg) === f); if (m) return m; }
     const pr = EQ_PROBE.find(([re]) => re.test(n)); if (pr) { const m = L.find((x) => { const q = EQ_PROBE.find(([re]) => re.test(plain(x))); return q && q[1] === pr[1]; }); if (m) return m; }
-    return null;
+    return list[i] || L[Math.min(i, L.length - 1)] || null;   // sin uno del mismo movimiento: el del mismo hueco
   };
   const phaseOf = (w) => P.phases.findIndex((p) => p.weeks.includes(w));
   week = Math.min(8, Math.max(1, +week || 1));
