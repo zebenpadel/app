@@ -2343,7 +2343,7 @@ function myWeekPanel(who, other, curW) {
     <button class="btn sm${off === 1 ? "" : " ghost"}" data-wkoff="1" aria-pressed="${off === 1}">📅 Semana que viene</button></div>`;
   const esta = off === 1 ? "la semana que viene" : off === -1 ? "la semana pasada" : "esta semana";
   const f = (d) => `${d.getDate()} ${["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][d.getMonth()]}`;
-  const wp = effWP(who, true, off), has = Object.keys(wp.fis).length || Object.keys(wp.pad).length || Object.keys(wp.run).length;
+  const wp = effWP(who, true, off); realFis(wp, who, P); const has = Object.keys(wp.fis).length || Object.keys(wp.pad).length || Object.keys(wp.run).length;
   const ad = addonOf(who), km = ad?.prog === 7 ? "10 km" : "5 km";
   const runL = ad ? runDayList({ ...who, week_plan: wp }) : [], autoRun = ad ? Object.fromEntries(runL.map((v) => [v, wp.fis?.[v] || wp.run?.[v] || ""])) : null;
   const head = `${wkTabs}<h3>${off === 1 ? "Semana que viene" : off === -1 ? "Semana pasada" : other ? "Su semana" : "Tu semana"} · del ${f(mon)} al ${f(sun)}</h3>`;
@@ -2395,10 +2395,16 @@ document.addEventListener("click", async (e) => {
   t.disabled = true;
   try { await saveMyWeek(!!t.dataset.wkreset); } catch (err) { toast(err.message || "No se ha podido guardar"); t.disabled = false; }
 });
+// Si el entrenador fijó los días en «Días de entreno», la semana muestra esos días (los mismos que el plan)
+function realFis(wp, a, pr) {
+  if (wp.thisWeek || !a?.schedule || !pr?.days || addonOf(a)) return;
+  try { const days = [...new Set(sessionsFor(pr, a, 1).map((d) => dowOf(d, a.schedule)).filter((v) => v >= 0 && v <= 6))];
+    if (days.length) wp.fis = Object.fromEntries(days.sort((x, y) => x - y).map((v) => [v, wp.fis?.[v] || ""])); } catch (_) {}
+}
 function weekPlanHTML(a) {
   const cur = effWP(a, true);
   if (cur.thisWeek) return `<div class="panel"><h3>Su semana · esta semana (cambiada)</h3><div style="margin-top:8px;font-size:15px">${weekSummary(cur, addonOf(a) ? Object.fromEntries(runSplit({ ...a, week_plan: cur }).map((v) => [v, cur.fis?.[v] || ""])) : null)}</div></div>`;
-  const wp = effWP(a, false); if (!Object.keys(wp.fis).length && !Object.keys(wp.pad).length && !Object.keys(wp.run).length) return "";
+  const wp = effWP(a, false); realFis(wp, a, detail?.prog); if (!Object.keys(wp.fis).length && !Object.keys(wp.pad).length && !Object.keys(wp.run).length) return "";
   const rl = addonOf(a) ? Object.fromEntries(runSplit({ ...a, week_plan: wp }).map((v) => [v, wp.fis?.[v] || ""])) : null;
   return `<div class="panel"><h3>Su semana día a día</h3><div style="margin-top:8px;font-size:15px">${weekSummary(wp, rl)}</div></div>`;
 }
@@ -2762,6 +2768,11 @@ document.addEventListener("click", async (e) => {
       t.disabled = true;
       try {
         await rpc("admin_set_athlete_schedule", { p_user: detail.a.id, p_schedule: reset ? null : detail.sched });
+        if (!reset) {   // que «Su semana» y la ficha digan los mismos días que aquí
+          const pr = detail.prog, sc = detail.sched || {}, wp0 = detail.a.week_plan || {};
+          const days = [...new Set(sessionsFor(pr, { ...detail.a, custom: detail.custom }, 1).map((d) => dowOf(d, sc)).filter((v) => v >= 0 && v <= 6))].sort((x, y) => x - y);
+          if (days.length) { const plan = { ...wp0, fis: Object.fromEntries(days.map((v) => [v, wp0.fis?.[v] || ""])) }; await rpc("save_week_plan", { p_user: detail.a.id, p_plan: plan }); }
+        }
         athletes = await q(sb.from("profiles").select("*").order("name"));
         detail.sched = reset ? {} : detail.sched; toast(reset ? "Días del programa recuperados" : "Días guardados. El atleta ya los ve."); renderAthlete();
       } catch (err) { $("#schedMsg").textContent = err.message; t.disabled = false; }
@@ -2798,7 +2809,10 @@ document.addEventListener("click", async (e) => {
     }
     if (t.id === "saveEdit") {
       const f = readFields(); if (f.p_name.length < 2) return ($("#editMsg").textContent = "El nombre no puede quedar vacío.");
-      try { await rpc("admin_update_athlete", { p_user: detail.a.id, ...f }); await rpc("save_health_goal", { p_user: detail.a.id, ...readHealth() }); await rpc("save_week_plan", { p_user: detail.a.id, p_plan: weekPlanOut(detail.a.week_plan) }); athletes = await q(sb.from("profiles").select("*").order("name")); toast("Guardado"); renderAthlete(); }
+      try { await rpc("admin_update_athlete", { p_user: detail.a.id, ...f }); await rpc("save_health_goal", { p_user: detail.a.id, ...readHealth() }); const wpN = weekPlanOut(detail.a.week_plan); await rpc("save_week_plan", { p_user: detail.a.id, p_plan: wpN });
+        const fd = daysOf(wpN?.fis), fd0 = daysOf(detail.a.week_plan?.fis);
+        if (detail.a.schedule && fd.length && fd.join() !== fd0.join()) { await rpc("admin_set_athlete_schedule", { p_user: detail.a.id, p_schedule: null }); detail.sched = {}; }   // los días de la ficha mandan
+        athletes = await q(sb.from("profiles").select("*").order("name")); toast("Guardado"); renderAthlete(); }
       catch (err) { $("#editMsg").textContent = err.message; }
       return;
     }
