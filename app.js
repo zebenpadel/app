@@ -1764,6 +1764,7 @@ function renderPlanCore() {
   };
   const phaseOf = (w) => P.phases.findIndex((p) => p.weeks.includes(w));
   week = Math.min(8, Math.max(1, +week || 1));
+  if (!me.is_admin) week = autoWeek(who, D0);   // el atleta solo entra en su semana
   const p = phaseOf(week);
   const WS = P.warmSecs || ["1 · Foam roller", "2 · Movilidad de tobillo (dorsiflexión)", (P.ankle?.length ? 3 : 2) + " · Movilidad y activación"];
   const row = (w) => `<div class="ex"><span class="n">${esc(w[0])}</span><span class="rx" style="font-size:16px">${esc(w[1])}${sideTag(w[0], w[1])}</span>${w[3] ? `<span class="cue">${esc(w[3])}</span>` : ""}${vid(w[2], w[0])}</div>`;
@@ -1860,7 +1861,8 @@ function renderPlanCore() {
     ${(me.is_admin && !other) || addonRender ? "" : myWeekPanel(who, other, curW)}
     <h2>Semana del plan</h2>
     <p class="muted" style="font-size:13px;margin:-4px 0 0">A = primer mes · B = segundo mes</p>
-    <div class="weeks">${Array.from({ length: 8 }, (_, i) => { const w = i + 1; return `<button class="wk" aria-pressed="${w === week}" data-w="${w}" aria-label="Semana ${wkLabel(w)}">${wkLabel(w)}<small>${((sw) => `${sw.filter((d) => D[w + "-" + d.key]).length}/${sw.length}`)(sessionsFor(P, who, w))}</small></button>`; }).join("")}</div>
+    <div class="weeks">${Array.from({ length: 8 }, (_, i) => { const w = i + 1; return `<button class="wk" aria-pressed="${w === week}" data-w="${w}" ${!me.is_admin && w !== week ? `disabled style="opacity:.4" aria-label="Semana ${wkLabel(w)}: aún no disponible"` : `aria-label="Semana ${wkLabel(w)}"`}>${wkLabel(w)}<small>${((sw) => `${sw.filter((d) => D[w + "-" + d.key]).length}/${sw.length}`)(sessionsFor(P, who, w))}</small></button>`; }).join("")}</div>
+    ${me.is_admin && other && !addonRender ? `<div class="row" style="margin-top:8px"><button class="btn sm ghost" data-wkclear="${week}">🧹 Quitar lo marcado en la semana ${wkLabel(week)}</button></div>` : ""}
     <div class="phase"><div class="label">${lap0 != null ? `Bloque ${planLap + 1} · ` : ""}Semana ${wkLabel(week)} · ${esc(LV[level])}</div><b>${esc(P.phases[p].name)} · ${esc(P.variants?.[VAR(week)] || "Rutina " + VAR(week))}</b><div class="muted" style="font-size:14px">${esc(P.phases[p].txt)}</div>${anyPct ? `<div style="font-size:13px;margin-top:8px"><span class="pct">% </span> Carga en % de tu máximo (1RM): el peso que podrías levantar 1 sola vez. Si no lo sabes, elige un peso con el que te sobren las repeticiones que marca el RPE/RIR.</div>` : ""}</div>
     ${pz.notes.length ? `<div class="panel" style="margin-top:14px"><h3>Plan adaptado a ti</h3><ul style="margin:8px 0 0;padding-left:18px;font-size:14px">${pz.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
     ${planned && !compOn ? `<h2>Día</h2>${dowPick}` : ""}
@@ -2654,7 +2656,18 @@ document.addEventListener("click", async (e) => {
     if (t.id === "who") { openId = null; return go("perfil"); }
 
     // Plan
-    if (t.dataset.w) { week = +t.dataset.w; store.set("zb-week", week); return renderPlan(); }
+    if (t.dataset.wkclear) {
+      const a = viewAs, w = +t.dataset.wkclear; if (!a || !me.is_admin) return;
+      if (!confirm(`¿Quitar todo lo marcado por ${a.name.split(" ")[0]} en la semana ${wkLabel(w)}? Las sesiones y los ejercicios de esa semana quedarán sin hacer.`)) return;
+      t.disabled = true;
+      try {
+        await rpc("admin_clear_week", { p_user: a.id, p_week: w, p_prefix: `${a.id}|${planProg}|${w}|` });
+        const r = await q(sb.from("profiles").select("ex_checks").eq("id", a.id).maybeSingle()).catch(() => null); a.ex_checks = r?.ex_checks || {}; ckFetched[a.id] = Date.now();
+        viewDone = {}; (await doneRowsFor(a.id, a)).forEach((x) => (viewDone[`${x.week}-${x.day}`] = true));
+        toast(`Semana ${wkLabel(w)} sin marcar`); return renderPlan();
+      } catch (err) { t.disabled = false; toast(/admin_clear_week|function/i.test(err.message || "") ? "Falta ejecutar el SQL nuevo en Supabase" : err.message || "No se ha podido"); return; }
+    }
+    if (t.dataset.w) { if (!me.is_admin) return; week = +t.dataset.w; store.set("zb-week", week); return renderPlan(); }
     if (t.dataset.dow) { selDow = +t.dataset.dow; showAllDays = false; return renderPlan(); }
     if (t.dataset.alldays) { showAllDays = !showAllDays; return renderPlan(); }
     if (t.dataset.done) {
@@ -3631,7 +3644,7 @@ function ckPaint(row, v, ro) {
     : `<div class="ck-opts"><button type="button" class="ex-ck" data-exck="1" aria-pressed="false">Marcar hecho</button><button type="button" class="ex-ck alt" data-exck="a">≈ Adaptado</button><button type="button" class="ex-ck alt" data-exck="x">✗ No pude</button></div>`);
 }
 function exChecks() {
-  if (me && !me.is_admin && me.ex_checks && ckMerged !== me.id) { ckMerged = me.id; if (typeof me.ex_checks === "object") { const p = ckParse(me.ex_checks); Object.keys(p).forEach((k) => (CK[k] = p[k])); } }
+  if (me && !me.is_admin && me.ex_checks && ckMerged !== me.id) { ckMerged = me.id; if (typeof me.ex_checks === "object") { const p = ckParse(me.ex_checks); Object.keys(CK).forEach((k) => { if (k.startsWith(me.id + "|") && !(k in p)) delete CK[k]; }); Object.keys(p).forEach((k) => (CK[k] = p[k])); } }
   document.querySelectorAll("article.day[data-ck]").forEach((art) => {
     const base = art.dataset.ck, ro = !!art.dataset.ckro, seen = {};
     const src = ro ? ckParse((viewAs && viewAs.ex_checks) || {}) : CK;
