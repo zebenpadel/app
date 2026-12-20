@@ -1620,8 +1620,9 @@ const ACTIV = [
 ];
 function activHTML(pz, w) {
   const a = ACTIV[(w * 2) % ACTIV.length], b = ACTIV[(w * 2 + 1) % ACTIV.length], used = new Set();
+  const pw = prevWeekNo(w), prevL = pw && me.is_admin && curOther ? prevNames([ACTIV[(pw * 2) % ACTIV.length], ACTIV[(pw * 2 + 1) % ACTIV.length]].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], new Set()))) : null;
   const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms, dd }, i) => exFin(orig,
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${dd ? esc(dd) : `2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>`}${sideTag(e[0], dd || [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${vid(e[3], e[0])}${swapCell(orig, ms)}</div>`)).join("");
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${dd ? esc(dd) : `2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>`}${sideTag(e[0], dd || [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${prevLine(prevL, i, e[0])}${vid(e[3], e[0])}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">Activación explosiva · antes de la fuerza</div>${rows}` : "";
 }
 // Pádel: ¿juega ese día? (lo que marcó en su semana; si no, los días de pádel de su ficha)
@@ -1657,15 +1658,18 @@ function exFin(orig, html) {
   if (gone) h = h.replace('<div class="ex">', '<div class="ex gone"><span class="gone-tag">Quitado de su plan · no lo ve</span>');
   return h;
 }   // solo el entrenador, en el plan de un atleta
+// Solo el entrenador: lo de la semana anterior en el mismo hueco (isometría y activación)
+const prevWeekNo = (w) => w > 1 ? w - 1 : planLap > 0 ? 8 : 0;
+const prevNames = (rs) => rs.map((r) => r ? (mySwapOf(curWho, r.e[0])?.n || r.e[0]) : null);
+const prevLine = (L, i, name) => { const pv = L?.[i]; if (!pv) return ""; const rep = plain(pv) === plain(name); return `<span class="ex-prev${rep ? " rep" : ""}">↩ Semana pasada: ${esc(pv)}${rep ? " · se repite" : ""}</span>`; };
 function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const set = prog === 5 ? ISO.pp : [3].includes(prog) ? ISO.home : ISO.gym;
-  const pick = (pool, k) => pool[(w * 2 + sessIdx * 3 + k) % pool.length];
-  const second = prog === 1 && (w + sessIdx) % 2 === 0 ? pick(set.padel, 0) : pick(set.up, 1);
-  const list = [pick(set.low, 0), second];
+  const listAt = (w) => { const pick = (pool, k) => pool[(w * 2 + sessIdx * 3 + k) % pool.length]; return [pick(set.low, 0), prog === 1 && (w + sessIdx) % 2 === 0 ? pick(set.padel, 0) : pick(set.up, 1)]; };
+  const list = listAt(w), pw = prevWeekNo(w), prevL = pw && me.is_admin && curOther ? prevNames(listAt(pw).map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], new Set()))) : null;
   const dose = prep ? (phase === 3 ? "2 × 30 s" : "2–3 × 30–45 s") : (ISO_DOSE[phase] || ISO_DOSE[0])[prog === 5 ? 1 : 0];
   const used = new Set();
-  const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms, dd }) => exFin(orig,
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dd || dose)}${sideTag(e[0], dd || dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${vid(e[3] + " isométrico", e[0] + " isométrico")}${swapCell(orig, ms)}</div>`)).join("");
+  const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms, dd }, i) => exFin(orig,
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dd || dose)}${sideTag(e[0], dd || dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${prevLine(prevL, i, e[0])}${vid(e[3] + " isométrico", e[0] + " isométrico")}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">${prep ? "Isometría de preparación · sin llegar al fallo, 1–2 min y empiezas" : "Isometría · al final de la sesión"}</div>${rows}` : "";
 }
 function i18nToday() { const d = new Date(); return "Hoy es " + DOW[todayDow()].toLowerCase() + ", " + d.getDate() + " de " + ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][d.getMonth()]; }
@@ -1749,8 +1753,9 @@ function renderPlanCore() {
     catch (_) { return null; } finally { planLap = sv; }
   };
   // El de la semana pasada con el mismo movimiento (misma familia); si era el mismo ejercicio, «se repite»
-  const prevMatch = (list, name) => {
-    if (!list) return null; const L = list.filter(Boolean), n = plain(name);
+  const prevMatch = (list, name, i) => {
+    if (!list || !list.length) return null; const L = list.filter(Boolean), n = plain(name);
+    if (list.run) { const pv = list[i]; return pv && plain(pv) !== n ? pv : null; }   // carrera: solo si cambió
     const f = famOf(name, planProg), pr0 = EQ_PROBE.some(([re]) => re.test(n));
     if (!f && !pr0) return null;   // fijo del plan (carrera, técnica…): no se compara
     if (L.some((x) => plain(x) === n)) return name;
@@ -1834,7 +1839,7 @@ function renderPlanCore() {
         if (ms?.d) { main = ms.d; extra = ""; }   // series y cantidad que puso el entrenador al cambiarlo
         const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : ms?.d && !other ? [t1, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${((pv) => pv ? `<span class="ex-prev${plain(pv) === plain(e[0]) ? " rep" : ""}">↩ Semana pasada: ${esc(pv)}${plain(pv) === plain(e[0]) ? " · se repite" : ""}</span>` : "")(prevMatch(prevEx, e[0]))}${vid(e[3], e[0])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join(""))(me.is_admin && other && !addonRender && !d.isRun && d.key !== runKey ? prevSession(d) : null)}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${((pv) => pv ? `<span class="ex-prev${plain(pv) === plain(e[0]) ? " rep" : ""}">↩ Semana pasada: ${esc(pv)}${plain(pv) === plain(e[0]) ? " · se repite" : ""}</span>` : "")(prevMatch(prevEx, e[0], i))}${vid(e[3], e[0])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join(""))(me.is_admin && other ? Object.assign(prevSession(d) || [], { run: !!(addonRender || d.isRun || d.key === runKey) }) : null)}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
@@ -1864,7 +1869,7 @@ function renderPlanCore() {
     ${visibleDays.length || compOn ? `<h2>Calentamiento</h2>
     <div class="day" style="--c:var(--ball-deep)">
       <div class="day-head"><div><div class="label">Antes de cada sesión · ${P.ankle?.length ? "15–20" : "10–15"} min</div><h3>${esc(P.warmTitle || "Foam roller + movilidad")}</h3></div><div class="dose">Ritmo<br>lento</div></div>
-      ${((wr) => `${P.warm?.length ? `<div class="sec">${esc(WS[0])}</div>${P.warm.map(wr).join("")}` : ""}${P.ankle?.length ? `<div class="sec">${esc(WS[1])}</div>${P.ankle.map(wr).join("")}` : ""}${P.mov?.length ? `<div class="sec">${esc(WS[2])}</div>${P.mov.map(wr).join("")}` : ""}`)(coachExRow(row, who, other))}
+      ${((wr) => `${P.warm?.length ? `<div class="sec">${esc(WS[0])}</div>${me.is_admin && other && prevWeekNo(week) ? `<div class="ex"><span class="ex-prev">↩ Semana pasada: el mismo calentamiento (es fijo cada semana; cámbialo con «Cambiar» si quieres variarlo)</span></div>` : ""}${P.warm.map(wr).join("")}` : ""}${P.ankle?.length ? `<div class="sec">${esc(WS[1])}</div>${P.ankle.map(wr).join("")}` : ""}${P.mov?.length ? `<div class="sec">${esc(WS[2])}</div>${P.mov.map(wr).join("")}` : ""}`)(coachExRow(row, who, other))}
       <div class="note">${esc(P.warmNote || "Rueda despacio (unos 2–3 cm por segundo) y para 10–20 s en los puntos cargados. Evita rodar sobre articulaciones y zona lumbar. Un tobillo con buena dorsiflexión frena mejor en las salidas laterales y protege rodilla y tendón de Aquiles. Deja al menos 48 h entre la sesión de explosividad y un partido de competición.")}</div>
     </div>
     ${runGoalHTML(who, week, level)}
