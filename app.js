@@ -2028,7 +2028,7 @@ function homeFields(a) {
 // Solo el entrenador, en la ficha del atleta: qué sesión hace cada día de entreno (su semana habitual)
 function cpickBox(a, wp) {
   const pr = (typeof detail !== "undefined" && detail?.a?.id === a.id && detail.prog) || P;
-  if (!me?.is_admin || a.id === me.id || !pr?.days?.length || addonOf(a)) return "";
+  if (!me?.is_admin || a.id === me.id || !pr?.days?.length) return "";
   const pid = +(a.program_id) || 1, fis = wp.fis || {}, cp = wp.cpick || {};
   const opts = [["", "Automática (la que le toca)"], ...pr.days.filter((x) => !String(x.key).startsWith("run_")).flatMap((x) => pid === 1 && x.key === "agil" ? [["agil~plio", "Pliometría"], ["agil~agil", "Agilidad"]] : [[x.key, String(x.title || x.key).replace(/^Día \d+\s*·\s*/i, "")]])];
   return `<div style="margin-top:12px"><span class="label">¿Qué sesión hace cada día? <span class="muted" style="font-weight:600">(solo lo ves tú)</span></span>
