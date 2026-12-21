@@ -1780,14 +1780,24 @@ function renderPlanCore() {
   const pick = whoW.week_plan?.cpick || {};
   if (!(whoW.week_plan?.comp || []).length && Object.keys(pick).length && !addonRender) {
     SD = SD.map((x) => ({ ...x }));
-    Object.entries(pick).forEach(([d, k0]) => { d = +d; if (k0.startsWith("_")) return;
+    const day0 = new Map(SD.map((x) => [x, dowOf(x, other ? (who.schedule || null) : undefined)])), used = new Set(), out = [];
+    const picks = Object.entries(pick).map(([d, k0]) => [+d, k0]).filter(([, k0]) => !k0.startsWith("_")).sort((a, b) => a[0] - b[0]);
+    const pDays = new Set(picks.map(([d]) => d));
+    picks.forEach(([d, k0]) => {
       const [k, force] = k0.split("~");   // pádel: «agil~plio» o «agil~agil» fuerza pliometría o agilidad esa semana
-      let i = SD.findIndex((x) => x.key === k);
-      if (i < 0) { const b0 = P.days.find((x) => x.key === k); if (!b0) return; SD.push({ ...b0, title: String(b0.title || "").replace(/^Día \d+\s*·\s*/i, "") }); i = SD.length - 1; }
-      const from = dowOf(SD[i]), j = SD.findIndex((x, n) => n !== i && dowOf(x) === d);
-      if (j >= 0) Object.assign(SD[j], { fixDay: from >= 0 ? from : undefined, when: from >= 0 ? DOW[from] : SD[j].when, picked: from >= 0 });
-      Object.assign(SD[i], { fixDay: d, when: DOW[d], hora: whoW.week_plan?.fis?.[d] || SD[i].hora, picked: true, ...(force ? { force } : {}) });   // movida: sus checks de ejercicio empiezan de cero en el día nuevo
+      let x = SD.find((y) => y.key === k && !used.has(y) && day0.get(y) === d) || SD.find((y) => y.key === k && !used.has(y));
+      if (x) used.add(x);
+      else {   // no está en su semana o ya se usó otro día: se añade (p. ej. pierna dos días)
+        const b0 = P.days.find((y) => y.key === k); if (!b0) return;
+        x = { ...b0, ...(out.some((y) => y.key === k) || SD.some((y) => y.key === k) ? { dkey: `${k}_${d}` } : {}), title: String(b0.title || "").replace(/^Día \d+\s*·\s*/i, "") };
+      }
+      out.push({ ...x, fixDay: d, when: DOW[d], hora: whoW.week_plan?.fis?.[d] || x.hora, picked: day0.get(x) !== d, ...(force ? { force } : {}) });   // movida: sus checks empiezan de cero en el día nuevo
     });
+    // Las que no eligió: se quedan en su día; si ese día lo ocupó otra, pasan a un día de entreno libre (si no hay, ese día se cambia)
+    const rest = SD.filter((y) => !used.has(y)), taken = new Set([...pDays, ...rest.map((y) => day0.get(y)).filter((v) => v >= 0 && !pDays.has(v))]);
+    const free = daysOf(whoW.week_plan?.fis).filter((v) => !taken.has(v));
+    rest.forEach((y) => { const v = day0.get(y); if (!pDays.has(v)) return out.push(y); const f = free.shift(); if (f != null) out.push({ ...y, fixDay: f, when: DOW[f], hora: whoW.week_plan?.fis?.[f] || y.hora, picked: true }); });
+    SD = out;
   }
   const byDow = SD.map((d) => dowOf(d));
   const planned = byDow.some((x) => x >= 0);
@@ -1824,7 +1834,7 @@ function renderPlanCore() {
     if (((planProg === 6 || planProg === 7) && d.key === "agil") || (d.isRun && d.key === "run_agil")) d = runTestDay(d, week, level, d.isRun ? (addonOf(who)?.prog === 7 ? 10 : 5) : planProg === 7 ? 10 : 5);
     const doseParts = String(d.doseOv || P.dose[d.key][level][p]).split("|");
     const doseAt = (i) => personalDose(pz, doseParts[Math.min(i, doseParts.length - 1)]);
-    const k = `${week}-${d.key}`; const isDone = !!D[k]; const ldList = [];
+    const k = `${week}-${d.dkey || d.key}`; const isDone = !!D[k]; const ldList = [];
     return `<article class="day"${addonRender && other ? "" : ` data-ck="${esc(`${who.id}|${planProg}|${week}|${d.key}${d.picked ? "@" + d.fixDay : ""}`)}"${other ? ` data-ckro="${esc(who.name.split(" ")[0])}"` : ""}`} style="--c:var(${/^--f-(fuerza|explo|agil)$/.test(d.c) ? d.c : ["--f-fuerza", "--f-explo", "--f-agil"][SD.findIndex((x) => x.key === d.key) % 3]})">
       <div class="day-head"><div><div class="label">${esc(dowOf(d) >= 0 ? DOW[dowOf(d)] : d.when)}${d.hora && dowOf(d) === d.fisDay ? ` · ${esc(d.hora)} h` : who.runHours?.[dowOf(d)] ? ` · ${esc(who.runHours[dowOf(d)])} h` : ""}</div><h3>${esc(d.title)} · ${VAR(week)}</h3></div>
       <button type="button" class="dose dose-btn" data-timer-rest="${esc(d.restOv || P.rest[d.key][p])}" aria-label="Abrir el reloj con este descanso">Descanso<br>${esc(d.restOv || P.rest[d.key][p])}<span class="dose-clock">⏱ Reloj</span></button></div>
@@ -1845,7 +1855,7 @@ function renderPlanCore() {
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
       ${!addonRender && !d.isRun && !(me.is_admin && !other) ? loadBoxHTML(ldList, who, k, other) : ""}
       <div class="note">${esc(d.note)}</div>
-      <div class="done-row">${addonRender ? `<span class="pill">🏃 Sesión de carrera</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
+      <div class="done-row">${addonRender ? `<span class="pill">🏃 Sesión de carrera</span>` : other ? `<span class="pill ${isDone ? "" : "off"}">${isDone ? "✓ Hecha por " + esc(who.name.split(" ")[0]) : "Aún sin hacer"}</span>` : `<button class="btn ${isDone ? "ok" : ""}" data-done="${week}|${d.dkey || d.key}" aria-pressed="${isDone}">${isDone ? "✓ Sesión completada" : "Marcar sesión como hecha"}</button>`}</div></article>`;
   };
   const days = visibleDays.map(dayCard).join("");
   const wpC = effWP(who, true, wkOff), compOn = (week === curW || wkOff !== 0) && !addonRender && (wpC.comp || []).length > 0;
@@ -2010,17 +2020,28 @@ function athleteFields(a, levels, progId = 1) {
 function homeFields(a) {
   const hm = a.week_plan?.home || {}, on = !!hm.on, eq = Array.isArray(hm.eq) ? hm.eq : [];
   return `<label class="field full"><span class="label">¿Dónde vas a entrenar?</span><select id="f-lugar"><option value="gym" ${on ? "" : "selected"}>En el gimnasio</option><option value="casa" ${on ? "selected" : ""}>En casa</option></select></label>
-    <div class="field full" id="f-lugar-box" ${on ? "" : "hidden"}><span class="label">¿Qué material tienes en casa? Marca todo lo que tengas</span>
+    <div class="field full" id="f-lugar-box" style="${on ? "" : "display:none"}"><span class="label">¿Qué material tienes en casa? Marca todo lo que tengas</span>
       <span class="pick" style="margin-top:6px">${Object.entries(EQ).map(([k, n]) => `<label class="pick-i"><input type="checkbox" class="f-eq" value="${k}" ${eq.includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("")}</span>
       <span class="muted" style="display:block;font-size:13px;margin-top:8px">Si no marcas nada, el plan será sin material (peso corporal, una silla y una mochila). Los ejercicios que necesitan otra cosa se cambian solos por otros del mismo movimiento.</span></div>`;
 }
 // Disponibilidad semanal: días de físico y, en pádel, días de pista
+// Solo el entrenador, en la ficha del atleta: qué sesión hace cada día de entreno (su semana habitual)
+function cpickBox(a, wp) {
+  const pr = (typeof detail !== "undefined" && detail?.a?.id === a.id && detail.prog) || P;
+  if (!me?.is_admin || a.id === me.id || !pr?.days?.length || addonOf(a)) return "";
+  const pid = +(a.program_id) || 1, fis = wp.fis || {}, cp = wp.cpick || {};
+  const opts = [["", "Automática (la que le toca)"], ...pr.days.filter((x) => !String(x.key).startsWith("run_")).flatMap((x) => pid === 1 && x.key === "agil" ? [["agil~plio", "Pliometría"], ["agil~agil", "Agilidad"]] : [[x.key, String(x.title || x.key).replace(/^Día \d+\s*·\s*/i, "")]])];
+  return `<div style="margin-top:12px"><span class="label">¿Qué sesión hace cada día? <span class="muted" style="font-weight:600">(solo lo ves tú)</span></span>
+    <span class="muted" style="display:block;font-size:12px;margin:2px 0 6px">Elige qué entrena cada día (por ejemplo pierna, torso o brazos). Puedes repetir una sesión en dos días. «Automática» = la que le toca según su plan.</span>
+    ${[0, 1, 2, 3, 4, 5, 6].map((i) => `<div class="row f-cpick-row" data-day="${i}" style="gap:8px;align-items:center;margin-top:6px;${i in fis ? "" : "display:none"}"><b style="min-width:90px">${DOW[i]}</b>
+      <select class="f-cpick" data-day="${i}" style="flex:1;font-size:16px">${opts.map(([v, t]) => `<option value="${esc(v)}" ${(cp[i] || "") === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>`).join("")}</div>`;
+}
 function weekFields(a, padel) {
   const wp = a.week_plan || {}, fis = wp.fis || {}, pad = wp.pad || {};
   const chips = (cls, has) => `<span class="pick days" style="margin-top:6px">${DOW_SHORT.map((d, i) => `<label class="pick-i"><input type="checkbox" class="${cls}" value="${i}" ${has(i) ? "checked" : ""}> ${d}</label>`).join("")}</span>`;
   const fisBox = `<div class="field full" id="f-week" data-want="${esc(a.want_days ?? "")}" data-pdays="${esc(a.padel_days ?? "")}" data-pdows="${esc((a.padel_dows || []).join(","))}">
       <span class="label">${padel ? "¿Qué días entrenas el físico (gimnasio)? Marca los días y pon la hora" : "¿Qué días vas a entrenar? Marca los días y pon la hora"}</span>
-      ${chips("f-fdia", (i) => i in fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(fis)}</div></div>`;
+      ${chips("f-fdia", (i) => i in fis)}<div class="wk-rows" id="f-fis-rows">${fisRows(fis)}</div>${cpickBox(a, wp)}</div>`;
   const ad = addonOf(a);
   if (!padel) return fisBox + (ad ? `<p class="muted" style="font-size:13px;margin:-4px 0 0">🏃 Marca todos tus días de entreno. Después de 2 días seguidos de físico, el 3.º será carrera ${ad.prog === 7 ? "10 km" : "5 km"}; el sábado también.</p>` : "");
   const pdOld = (a.padel_dows || []);
@@ -2117,7 +2138,7 @@ function weekPlanOut(prev) {
   else if (prev?.home) w.home = prev.home;
   return Object.keys(w.fis).length || Object.keys(w.pad).length || w.run || w.weeks || w.home ? w : null;
 }
-document.addEventListener("change", (e) => { if (e.target.id === "f-lesion") { const b = $("#f-lesion-box"); if (b) b.hidden = e.target.value !== "si"; } if (e.target.id === "f-lugar") { const b = $("#f-lugar-box"); if (b) b.hidden = e.target.value !== "casa"; } if (e.target.id === "f-padel") { const b = $("#f-padel-box"); if (b) b.hidden = !(+e.target.value > 0); } });
+document.addEventListener("change", (e) => { if (e.target.id === "f-lesion") { const b = $("#f-lesion-box"); if (b) b.hidden = e.target.value !== "si"; } if (e.target.id === "f-lugar") { const b = $("#f-lugar-box"); if (b) b.style.display = e.target.value === "casa" ? "" : "none"; } if (e.target.id === "f-padel") { const b = $("#f-padel-box"); if (b) b.hidden = !(+e.target.value > 0); } });
 function readFields() {
   return { p_name: $("#f-nombre").value.replace(/[<>]/g, "").trim(), p_level: $("#f-nivel").value, p_side: $("#f-lado").value,
     p_age: numOrNull("#f-edad"), p_height: numOrNull("#f-altura"), p_weight: numOrNull("#f-peso"), p_notes: $("#f-notas").value.replace(/[<>]/g, "").trim() };
@@ -2319,7 +2340,7 @@ function pruneWeeks(weeks) {
 }
 function effWP(who, isCur, off = 0) {
   const b = who?.week_plan || {}, ov = isCur ? b.weeks?.[mondayISO(off)] : null;
-  return ov ? { fis: ov.fis || {}, pad: ov.pad || {}, run: ov.run || {}, comp: Array.isArray(ov.comp) ? ov.comp : [], cpick: ov.cpick || {}, thisWeek: true } : { fis: b.fis || {}, pad: b.pad || {}, run: b.run || {}, comp: [] };
+  return ov ? { fis: ov.fis || {}, pad: ov.pad || {}, run: ov.run || {}, comp: Array.isArray(ov.comp) ? ov.comp : [], cpick: ov.cpick || {}, thisWeek: true } : { fis: b.fis || {}, pad: b.pad || {}, run: b.run || {}, comp: [], cpick: b.cpick || {} };
 }
 let wkEdit = false, wkCompOpen = false;   // wkCompOpen: abrir directamente con «competición» marcada
 function weekSummary(wp, autoRun) {
