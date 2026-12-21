@@ -462,14 +462,14 @@ const hasComp = () => !!(P && ((P.competition?.sessions || []).length || (P.matc
 // Ejercicios a un lado: indica que la dosis es por pierna / brazo / lado
 function sideOf(name, dose) {
   const n = String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  if (/\bcada |\bpor (lado|pierna|brazo|mano)/.test(String(dose || "").toLowerCase() + " " + n)) return "";
+  if (/\bcada |\bpor (lado|pierna|brazo|mano)|\btotal/.test(String(dose || "").toLowerCase() + " " + n)) return "";
   if (/carry a una mano|suitcase|maleta/.test(n)) return "cada mano";
   if (/una mano|un brazo|unilateral|rotacion externa|punetazo/.test(n)) return "cada brazo";
   if (/una pierna|un pie|bulgara|zancada|split (squat|jump)|step-?up|pistol|unipodal/.test(n)) return "cada pierna";
   if (/plancha lateral|copenhague|pallof|lanzamiento (lateral|rotacional)|lenador|woodchop|rotacion explosiva|remate en sombra/.test(n)) return "cada lado";
   return "";
 }
-const sideTag = (name, dose) => { const t = sideOf(name, dose); return t ? ` <small class="side">${t}</small>` : ""; };
+const sideTag = (name, dose, ms) => { const t = ms?.s === "no" ? "" : ms?.s ? "cada " + ms.s : sideOf(name, dose); return t ? ` <small class="side">${t}</small>` : ""; };
 // Explicación para los ejercicios que vienen sin ella (calentamientos, día de partido…)
 const CUE_FB = [
   [/calentamiento dinamico de padel|calentamiento de padel/, "Trote suave por la pista, desplazamientos laterales y hacia atrás, skipping, giros de tronco y golpes en sombra sin bola: drive, revés, volea y remate."],
@@ -1622,7 +1622,7 @@ function activHTML(pz, w) {
   const a = ACTIV[(w * 2) % ACTIV.length], b = ACTIV[(w * 2 + 1) % ACTIV.length], used = new Set();
   const pw = prevWeekNo(w), prevL = pw && me.is_admin && curOther ? prevNames([ACTIV[(pw * 2) % ACTIV.length], ACTIV[(pw * 2 + 1) % ACTIV.length]].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], new Set()))) : null;
   const rows = [a, b].map((x, i) => personalEx({ ...pz, swaps: {} }, "activ", "A", 200 + i, [x[0], x[1], "", x[3]], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms, dd }, i) => exFin(orig,
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${dd ? esc(dd) : `2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>`}${sideTag(e[0], dd || [a, b][i][2])}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${prevLine(prevL, i, e[0])}${vid(e[3], e[0])}${swapCell(orig, ms)}</div>`)).join("");
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${dd ? esc(dd) : `2–3 series <small class="muted" style="font:500 12px var(--body)">· ${esc([a, b][i][2])}</small>`}${sideTag(e[0], dd || [a, b][i][2], mySwapOf(curWho, orig))}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} Muy rápido y con descanso completo (1–2 min): calidad, no cansancio.</span>${prevLine(prevL, i, e[0])}${vid(e[3], e[0])}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">Activación explosiva · antes de la fuerza</div>${rows}` : "";
 }
 // Pádel: ¿juega ese día? (lo que marcó en su semana; si no, los días de pádel de su ficha)
@@ -1669,7 +1669,7 @@ function isoHTML(pz, prog, d, w, phase, sessIdx, prep) {
   const dose = prep ? (phase === 3 ? "2 × 30 s" : "2–3 × 30–45 s") : (ISO_DOSE[phase] || ISO_DOSE[0])[prog === 5 ? 1 : 0];
   const used = new Set();
   const rows = list.map((x, i) => personalEx({ ...pz, swaps: {} }, "iso", "A", 100 + i, [x.n, x.c, "", x.n], used)).filter(Boolean).map((r0) => swapRow(r0.e, r0.tag)).map(({ e, tag, orig, ms, dd }, i) => exFin(orig,
-    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dd || dose)}${sideTag(e[0], dd || dose)}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${prevLine(prevL, i, e[0])}${vid(e[3] + " isométrico", e[0] + " isométrico")}${swapCell(orig, ms)}</div>`)).join("");
+    `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(dd || dose)}${sideTag(e[0], dd || dose, mySwapOf(curWho, orig))}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])} ${prep ? "Al 60–70 % de tu fuerza, sin llegar al fallo. " : ""}Respira normal, sin aguantar el aire.</span>${prevLine(prevL, i, e[0])}${vid(e[3] + " isométrico", e[0] + " isométrico")}${swapCell(orig, ms)}</div>`)).join("");
   return rows ? `<div class="sec">${prep ? "Isometría de preparación · sin llegar al fallo, 1–2 min y empiezas" : "Isometría · al final de la sesión"}</div>${rows}` : "";
 }
 function i18nToday() { const d = new Date(); return "Hoy es " + DOW[todayDow()].toLowerCase() + ", " + d.getDate() + " de " + ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"][d.getMonth()]; }
@@ -1849,7 +1849,7 @@ function renderPlanCore() {
         if (ms?.d) { main = ms.d; extra = ""; }   // series y cantidad que puso el entrenador al cambiarlo
         const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : ms?.d && !other ? [t1, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : t1;
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
-        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""))}${e[2] ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${((pv) => pv ? `<span class="ex-prev${plain(pv) === plain(e[0]) ? " rep" : ""}">↩ Semana pasada: ${esc(pv)}${plain(pv) === plain(e[0]) ? " · se repite" : ""}</span>` : "")(prevMatch(prevEx, e[0], i))}${vid(e[3], e[0])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join(""))(me.is_admin && other ? Object.assign(prevSession(d) || [], { run: !!(addonRender || d.isRun || d.key === runKey) }) : null)}
+        const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""), mySwapOf(curWho, ok))}${e[2] && !mySwapOf(curWho, ok)?.s && !mySwapOf(curWho, ok)?.d ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${((pv) => pv ? `<span class="ex-prev${plain(pv) === plain(e[0]) ? " rep" : ""}">↩ Semana pasada: ${esc(pv)}${plain(pv) === plain(e[0]) ? " · se repite" : ""}</span>` : "")(prevMatch(prevEx, e[0], i))}${vid(e[3], e[0])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join(""))(me.is_admin && other ? Object.assign(prevSession(d) || [], { run: !!(addonRender || d.isRun || d.key === runKey) }) : null)}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
       ${d.isRun ? "" : d.key === runKey ? runHTML(pz, p, level) : [6, 7].includes(planProg) ? "" : finisherHTML(pz)}
       ${planProg === 1 && d.key === "fuerza" && !padelOn(whoW, dowOf(d)) ? z2HTML() : ""}
@@ -3762,7 +3762,9 @@ document.addEventListener("click", async (e) => {
       ${me.is_admin ? `<div style="border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:14px">
       <label class="label" for="sw-d" style="display:block;margin:0 0 4px">🔢 Series y repeticiones</label>
       <input id="sw-d" maxlength="40" placeholder="Ej.: 3 × 10 · 4 × 30 s · 3 × 8 por pierna" value="${esc(cur?.d || "")}" style="font-size:16px;width:100%;box-sizing:border-box">
-      <button class="btn" style="margin-top:8px;width:100%" data-swdose="${esc(orig)}">Guardar solo las series${cur?.n ? "" : " (mismo ejercicio)"}</button>
+      <label class="label" for="sw-s" style="display:block;margin:10px 0 4px">↔️ ¿Por cada lado?</label>
+      <select id="sw-s" style="font-size:16px;width:100%">${[["", "Automático (lo decide la app)"], ["pierna", "Cada pierna"], ["brazo", "Cada brazo"], ["mano", "Cada mano"], ["lado", "Cada lado"], ["no", "No poner «cada lado»"]].map(([v, t]) => `<option value="${v}" ${(cur?.s || "") === v ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <button class="btn" style="margin-top:8px;width:100%" data-swdose="${esc(orig)}">Guardar series y lado${cur?.n ? "" : " (mismo ejercicio)"}</button>
       <p class="muted" style="font-size:12px;margin:6px 0 0">Vacío = las del plan. Si además eliges otro ejercicio abajo o pones uno personalizado, se guardan con estas series.</p></div>
       <h3 style="margin:0 0 8px;font-size:16px">⇄ Cambiar por otro ejercicio</h3>` : ""}
       ${me.is_admin && CUSTOM_EX.length ? `<div style="margin-bottom:14px">
@@ -3782,19 +3784,21 @@ document.addEventListener("click", async (e) => {
     return;
   }
   const dIn = () => ($("#sw-d")?.value || "").replace(/[<>]/g, "").trim().slice(0, 40);
+  const sIn = () => { const v = $("#sw-s")?.value || ""; return ["pierna", "brazo", "mano", "lado", "no"].includes(v) ? v : ""; };
   if (b.dataset.swdose != null) {
     const orig = b.dataset.swdose, m = { ...(who.my_swaps || {}) }, k = swapKeyOf(orig), dd = dIn();
-    if (!dd && !m[k]) { toast("Escribe las series y repeticiones"); $("#sw-d")?.focus(); return; }
-    m[k] = { ...(m[k] || {}) }; if (dd) m[k].d = dd; else delete m[k].d;
-    if (!m[k].n && !m[k].d) delete m[k];   // sin cambios: vuelve al plan
-    await saveSwaps(who, m, b, dd ? "Series guardadas" : "Vuelven las series del plan"); return;
+    const ss = sIn();
+    if (!dd && !ss && !m[k]) { toast("Escribe las series y repeticiones o elige el lado"); $("#sw-d")?.focus(); return; }
+    m[k] = { ...(m[k] || {}) }; if (dd) m[k].d = dd; else delete m[k].d; if (ss) m[k].s = ss; else delete m[k].s;
+    if (!m[k].n && !m[k].d && !m[k].s && !m[k].own) delete m[k];   // sin cambios: vuelve al plan
+    await saveSwaps(who, m, b, dd || ss ? "Guardado" : "Vuelve lo del plan"); return;
   }
   if (b.dataset.swcustom != null) {
     const orig = b.dataset.swcustom, n = ($("#swc-n")?.value || "").replace(/[<>]/g, "").trim().slice(0, 80);
     const c = ($("#swc-c")?.value || "").replace(/[<>]/g, "").trim().slice(0, 200), v = ($("#swc-v")?.value || "").trim();
     if (!n) { toast("Escribe el nombre del ejercicio"); $("#swc-n")?.focus(); return; }
     if (v && !VID_OK.test(v)) { toast("El enlace del vídeo tiene que ser de YouTube, Instagram, TikTok, Vimeo o Google Drive"); $("#swc-v")?.focus(); return; }
-    const m = { ...(who.my_swaps || {}) }, dd = dIn(); m[swapKeyOf(orig)] = { n, c, own: 1, ...(v ? { v: v.slice(0, 300) } : {}), ...(dd ? { d: dd } : {}) };
+    const m = { ...(who.my_swaps || {}) }, dd = dIn(); m[swapKeyOf(orig)] = { n, c, own: 1, ...(v ? { v: v.slice(0, 300) } : {}), ...(dd ? { d: dd } : {}), ...(sIn() ? { s: sIn() } : {}) };
     // a tu biblioteca (para elegirlo con otros atletas) y su vídeo, por nombre, para todos
     q(sb.from("custom_ex").upsert({ name: n, cue: c || null, video: v ? v.slice(0, 300) : null })).then(() => { CUSTOM_EX = [...CUSTOM_EX.filter((x) => plain(x.n) !== plain(n)), { n, c, v }].sort((a, z) => a.n.localeCompare(z.n)); }).catch(() => toast("Se ha puesto, pero no se ha podido guardar en «Tus ejercicios»"));
     if (v) { const vk = vKey(null, n); VIDS[vk] = v; q(sb.from("video_links").upsert({ q: vk, url: v, updated_at: new Date().toISOString() })).catch(() => {}); }
@@ -3802,7 +3806,7 @@ document.addEventListener("click", async (e) => {
     return;
   }
   const orig = b.dataset.orig ?? b.dataset.swreset, m = { ...(who.my_swaps || {}) }, k = swapKeyOf(orig);
-  if (b.dataset.swpick != null) { const dd = dIn(); m[k] = { n: b.dataset.swpick.slice(0, 80), c: (b.dataset.swc || "").slice(0, 200), ...(b.dataset.swv && VID_OK.test(b.dataset.swv) ? { v: b.dataset.swv.slice(0, 300) } : {}), ...(dd ? { d: dd } : {}) }; } else delete m[k];
+  if (b.dataset.swpick != null) { const dd = dIn(); m[k] = { n: b.dataset.swpick.slice(0, 80), c: (b.dataset.swc || "").slice(0, 200), ...(b.dataset.swv && VID_OK.test(b.dataset.swv) ? { v: b.dataset.swv.slice(0, 300) } : {}), ...(dd ? { d: dd } : {}), ...(sIn() ? { s: sIn() } : {}) }; } else delete m[k];
   await saveSwaps(who, m, b, b.dataset.swpick != null ? "Ejercicio cambiado" : "Vuelve el ejercicio original");
 });
 async function saveSwaps(who, m, b, msg) {
