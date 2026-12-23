@@ -1637,8 +1637,10 @@ let curWho = null, curOther = false;
 // Cambio elegido por el atleta en una fila de isometría o activación
 function swapRow(e, tag) {
   const ms = mySwapOf(curWho, e[0]);
-  if (ms && !ms.n) return { e, tag: ms.d && !curOther ? [tag, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : tag, orig: e[0], ms: !!ms.d, dd: ms.d || "" };   // solo series
-  return ms ? { dd: ms.d || "", e: [ms.n, ms.c || "", e[2], ms.v || ms.n], tag: `Cambiado por ${curOther ? "ti" : "tu entrenador"} · antes: ${e[0]}`, orig: e[0], ms: true } : { e, tag, orig: e[0], ms: false };
+  // El atleta no ve qué cambió el entrenador (para que no haya confusión); el entrenador sí
+  const tA = curOther ? tag : /entrenador/i.test(tag || "") ? "" : tag;
+  if (ms && !ms.n) return { e, tag: tA, orig: e[0], ms: !!ms.d, dd: ms.d || "" };   // solo series
+  return ms ? { dd: ms.d || "", e: [ms.n, ms.c || "", e[2], ms.v || ms.n], tag: curOther ? `Cambiado por ti · antes: ${e[0]}` : "", orig: e[0], ms: true } : { e, tag: tA, orig: e[0], ms: false };
 }
 const swapCell = (orig, ms) => (curWho && me.is_admin && curOther ? coachTools(orig, ms) : "");
 // Quitar un ejercicio o dejarle una nota (solo el entrenador, para cada atleta). Se guarda junto a los cambios de ejercicio.
@@ -1847,7 +1849,7 @@ function renderPlanCore() {
         const nO = arr.slice(0, ix + 1).filter((x) => plain(x.e[0]) === plain(e1[0])).length, ok = nO > 1 ? `${e1[0]} (${nO}.º)` : e1[0];   // 2.º igual en la sesión: clave aparte
         const ms = e1[2] !== "sec" ? mySwapOf(who, ok) : null;
         if (ms?.d) { main = ms.d; extra = ""; }   // series y cantidad que puso el entrenador al cambiarlo
-        const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? `Cambiado por ${other ? "ti" : "tu entrenador"} · antes: ${e1[0]}` : ms?.d && !other ? [t1, "Series ajustadas por tu entrenador"].filter(Boolean).join(" · ") : t1;
+        const e = ms?.n ? [ms.n, ms.c || "", e1[2], ms.v || ms.n] : e1, tag = ms?.n ? (other ? `Cambiado por ti · antes: ${e1[0]}` : "") : other ? t1 : /entrenador/i.test(t1 || "") ? "" : t1;   // el atleta no ve lo que cambió el entrenador
         if (e[2] === "sec") return `<div class="sec">${esc(e[0])}${main && e[1] !== "fijo" ? ` · ${esc(main)}` : ""}${extra ? ` · ${esc(extra)}` : ""}</div>`;   // cabecera de parte (Fuerza / WOD)
         const pc = pctFor(e[0], main, extra, p); if (pc) anyPct = true; if (loadable(e[0], main) && !exGone(ok)) ldList.push([e[0], main]); return exFin(ok, `<div class="ex"><span class="n">${esc(e[0])}</span><span class="rx">${esc(main)}${pc ? ` <span class="pct">${pc} %</span>` : ""}${sideTag(e[0], main + " " + (extra || ""), mySwapOf(curWho, ok))}${e[2] && !mySwapOf(curWho, ok)?.s && !mySwapOf(curWho, ok)?.d ? ` <small class="muted" style="font:500 12px var(--body)">${esc(e[2])}</small>` : ""}</span><span class="cue">${tag ? `<b style="color:var(--ball-deep)">↻ ${esc(tag)}.</b> ` : ""}${esc(e[1])}${extra ? ` · ${esc(extra)}` : ""}</span>${((pv) => pv ? `<span class="ex-prev${plain(pv) === plain(e[0]) ? " rep" : ""}">↩ Semana pasada: ${esc(pv)}${plain(pv) === plain(e[0]) ? " · se repite" : ""}</span>` : "")(prevMatch(prevEx, e[0], i))}${vid(e[3], e[0])}${me.is_admin && other ? coachTools(ok, !!ms) : ""}</div>`); }).join(""))(me.is_admin && other ? Object.assign(prevSession(d) || [], { run: !!(addonRender || d.isRun || d.key === runKey) }) : null)}
       ${planProg === 1 ? "" : isoHTML(pz, planProg, d, week, p, SD.findIndex((x) => x.key === d.key))}
@@ -3597,7 +3599,7 @@ function coachExRow(rowF, who, other) {
     COMP_NAMES.add(plain(ww[0]));
     const ms = mySwapOf(who, ww[0]), shown = ms?.n ? [ms.n, ms.d || ww[1], ms.v || ms.n, ms.c || ""] : ms?.d ? [ww[0], ms.d, ww[2], ww[3]] : ww;
     let h = rowF([shown[0], shown[1], shown[2], cueFor(shown[0], shown[3])]);
-    if (ms?.n && !(me.is_admin && other)) h = h.replace(/<\/div>$/, `<span class="cue" style="color:var(--ball-deep);font-weight:700">Cambiado por tu entrenador</span></div>`);
+    if (ms?.n && me.is_admin && other) h = h.replace(/<\/div>$/, `<span class="cue" style="color:var(--ball-deep);font-weight:700">↻ Cambiado por ti · antes: ${esc(ww[0])}</span></div>`);
     if (me.is_admin && other) h = h.replace(/<\/div>$/, coachTools(ww[0], !!(ms?.n || ms?.d)) + "</div>");
     return exFin(ww[0], h); };
 }
